@@ -5,8 +5,9 @@
 //
 // Pandoc's own image syntax (`![](media/image1.png){width="…" height="…"}`
 // and close variants) is not a second copy of the photo. The picture stays
-// in the gallery. At the mark, a following italic caption is kept once;
-// otherwise the reader gets a short note that names that gallery caption.
+// in the gallery. A following italic line that is the Word caption for that
+// mark is dropped with the mark. Any other mark becomes a short note that
+// names that gallery caption.
 //
 // Display and Word export only. This never rewrites stored originalBody.
 
@@ -301,6 +302,97 @@ function isItalicCaptionBlock(block) {
   return isItalicCaptionText(block.text)
 }
 
+// Articles and copulas are the usual gap between a short Word caption
+// ("Taurus machine installed…") and the fuller gallery sentence
+// ("The Taurus machine is installed…").
+const CAPTION_SKIP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were'])
+
+function captionTokens(text) {
+  const visible = stripEmphasis(String(text ?? ''))
+    .toLowerCase()
+    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015-]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!visible) return []
+  return visible.split(' ').filter((word) => word && !CAPTION_SKIP.has(word))
+}
+
+// Light inflection so "remaining" / "remains" and "control" / "controlled"
+// can be the same caption word. The original token stays in the set.
+function tokenForms(word) {
+  const forms = new Set([word])
+  if (word.length > 5 && word.endsWith('ing')) forms.add(word.slice(0, -3))
+  if (word.length > 4 && word.endsWith('ed')) {
+    const base = word.slice(0, -2)
+    forms.add(base)
+    if (base.length > 2 && base[base.length - 1] === base[base.length - 2]) {
+      forms.add(base.slice(0, -1))
+    }
+  }
+  if (word.length > 4 && word.endsWith('es')) forms.add(word.slice(0, -2))
+  if (word.length > 4 && word.endsWith('s') && !word.endsWith('ss')) forms.add(word.slice(0, -1))
+  return forms
+}
+
+function tokensLooselyEqual(left, right) {
+  if (left === right) return true
+  const forms = tokenForms(left)
+  for (const form of tokenForms(right)) {
+    if (forms.has(form)) return true
+  }
+  return false
+}
+
+function captionLcs(left, right) {
+  const rows = left.length
+  const cols = right.length
+  const dp = Array.from({ length: rows + 1 }, () => new Uint16Array(cols + 1))
+  for (let i = 1; i <= rows; i += 1) {
+    for (let j = 1; j <= cols; j += 1) {
+      dp[i][j] = tokensLooselyEqual(left[i - 1], right[j - 1])
+        ? dp[i - 1][j - 1] + 1
+        : Math.max(dp[i - 1][j], dp[i][j - 1])
+    }
+  }
+  return dp[rows][cols]
+}
+
+// Same caption despite a leading "The", punctuation, hyphenation
+// ("temperature control" / "temperature-controlled"), and small wording
+// changes ("remaining on site" / "remains on site").
+function captionsMatch(left, right) {
+  const a = captionTokens(left)
+  const b = captionTokens(right)
+  if (!a.length || !b.length) return false
+  if (a.length === b.length && a.every((token, index) => tokensLooselyEqual(token, b[index]))) return true
+  const common = captionLcs(a, b)
+  const shorter = Math.min(a.length, b.length)
+  const longer = Math.max(a.length, b.length)
+  if (common < 3) return false
+  return common / shorter >= 0.8 && common / longer >= 0.65
+}
+
+// A Word picture caption is often a short italic label with no sentence
+// punctuation. A finished italic sentence is body prose unless its wording
+// is the gallery caption.
+function isFragmentCaption(text) {
+  const visible = stripEmphasis(String(text ?? '')).replace(/\s+/g, ' ').trim()
+  if (!visible) return false
+  return !/[.!?。！？]/.test(visible)
+}
+
+function shouldDropWordCaption(captionText, mark, photos) {
+  if (!isItalicCaptionText(captionText)) return false
+  const photo = photoForMark(mark, photos)
+  const galleryCaption = photo ? cleanNoteCaption(photo.caption, mark.file) : ''
+  if (galleryCaption && captionsMatch(captionText, galleryCaption)) return true
+  // The italic label sitting under the mark, the way Word writes a picture
+  // caption. Keep it when this mark has no gallery photo, so the words are
+  // not discarded with the file path.
+  return Boolean(photo && galleryCaption && isFragmentCaption(captionText))
+}
+
 function blockSourceText(block) {
   if (!block || block.parts || block.photos) return null
   if (block.type !== 'paragraph' && block.type !== 'heading') return null
@@ -391,9 +483,11 @@ function captionParagraph(block) {
   return block
 }
 
-// Drop a pandoc image mark when the next italic line is already its caption.
-// Otherwise leave a note that names the matching gallery photo. Photos are
-// not removed from the gallery: the reader was shown the picture there.
+// Drop a pandoc image mark together with the Word caption that follows it.
+// A duplicate is an italic caption (the existing caption test) that either
+// matches that photo's gallery caption, or is the unpunctuated label sitting
+// directly under the mark. Anything else keeps the #264 note. Photos stay
+// in the gallery.
 function annotateMediaImages(blocks, photos) {
   const gallery = photosForInline(photos)
   const lang = bodyLanguage(blocks)
@@ -413,12 +507,17 @@ function annotateMediaImages(blocks, photos) {
     }
     const leading = leadingImageRun(text)
     if (leading && leading.marks.length === 1 && leading.rest && isItalicCaptionText(leading.rest)) {
+      if (shouldDropWordCaption(leading.rest, leading.marks[0], gallery)) continue
       const kept = { ...block, text: leading.rest }
       out.push(block.type === 'heading' && block.section ? { type: 'paragraph', text: leading.rest } : kept)
       continue
     }
     const onlyImages = leading && leading.marks.length === marks.length && !leading.rest
     if (onlyImages && marks.length === 1 && isItalicCaptionBlock(list[i + 1])) {
+      if (shouldDropWordCaption(list[i + 1].text, marks[0], gallery)) {
+        i += 1
+        continue
+      }
       list[i + 1] = captionParagraph(list[i + 1])
       continue
     }

@@ -5,9 +5,10 @@
 //
 // Leftover `[]` marks from the Word import are replaced with the matching
 // photos (document order). A line of `[] []` stays a photo row.
-// Pandoc `![](media/imageN.ext){width=…}` marks stay out of the body: a
-// following italic caption is kept, and any other mark becomes a note that
-// points at the photo in the gallery below.
+// Pandoc `![](media/imageN.ext){width=…}` marks stay out of the body. The
+// italic Word caption under a mark is dropped when it duplicates the gallery
+// caption (or is the unpunctuated label under that picture). Any other mark
+// becomes a note that points at the photo in the gallery below.
 // Letterhead / participants tables become the report meta card and attendee
 // chips already used on structured reports.
 
