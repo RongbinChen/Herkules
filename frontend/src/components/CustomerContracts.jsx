@@ -5,12 +5,15 @@ import { contractsAPI } from '../api/api'
 import { Badge } from './ui'
 import { CONTRACT_DOC_TYPES, DOC_TYPE_ORDER, displayFilename, docTypeMeta, fmtFileSize, ocrMeta, ocrNeedsBadge } from '../constants/contract'
 import useContractUnlock from '../hooks/useContractUnlock'
+import { ContractAccessPending } from './ContractUnlockPanel'
+import { isExemptContractSession } from '../utils/contractPinGate'
 import FileDropZone from './FileDropZone'
 
 export default function CustomerContracts({ customerId, currentUser }) {
   const {
-    unlock, team, setTeam, doUnlock: unlockWithPin, lock: clearUnlock,
+    unlock, team, setTeam, doUnlock: unlockWithPin, switchTeam, lock: clearUnlock,
     busy, error, setError, configured, refreshPinStatus, handleAuthError,
+    exempt, retryExempt,
   } = useContractUnlock(currentUser?.team === 'WRC' ? 'WRC' : 'HRC')
 
   const [pin, setPin] = useState('')
@@ -133,7 +136,7 @@ export default function CustomerContracts({ customerId, currentUser }) {
           >
             Open in Contracts →
           </Link>
-          {unlock && (
+          {unlock && !isExemptContractSession(exempt, unlock.via) && (
             <button onClick={lock} className="text-xs font-semibold text-slate-400 transition hover:text-slate-600">
               🔒 Lock
             </button>
@@ -141,11 +144,20 @@ export default function CustomerContracts({ customerId, currentUser }) {
         </div>
       </div>
 
-      {error && (
+      {error && (unlock || exempt === false) && (
         <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>
       )}
 
       {!unlock ? (
+        exempt !== false ? (
+          <ContractAccessPending
+            exempt={exempt}
+            error={error}
+            onRetry={retryExempt}
+            team={team}
+            onTeam={exempt === true ? switchTeam : undefined}
+          />
+        ) : (
         <form onSubmit={doUnlock} className="space-y-3">
           <p className="text-sm text-slate-500">
             Contract files are held behind a team PIN. Choose your team and enter it to view or add files.
@@ -187,6 +199,7 @@ export default function CustomerContracts({ customerId, currentUser }) {
             </button>
           </div>
         </form>
+        )
       ) : (
         <>
           {/* Type and note are chosen before the file, because picking a file

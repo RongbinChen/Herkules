@@ -7,6 +7,27 @@ import jwt from 'jsonwebtoken';
 
 const TEAMS = new Set(['WRC', 'HRC']);
 
+// Long enough to work through a customer without re-entering, short enough that
+// a forgotten open tab is not a standing key. One constant so an exempt session
+// and a PIN session expire together.
+export const CONTRACT_UNLOCK_TTL = '45m';
+
+export function signContractUnlock({ userId, team, via }) {
+  if (!TEAMS.has(team)) {
+    const error = new Error('team must be WRC or HRC');
+    error.status = 400;
+    throw error;
+  }
+  if (userId == null) {
+    throw new Error('userId required');
+  }
+  return jwt.sign(
+    { scope: 'contract', team, userId, via },
+    process.env.JWT_SECRET,
+    { expiresIn: CONTRACT_UNLOCK_TTL },
+  );
+}
+
 export function readContractUnlock(req) {
   const raw = req?.headers?.['x-contract-token'];
   if (!raw || req?.user?.userId == null) return null;

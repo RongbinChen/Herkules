@@ -5,19 +5,28 @@
 // front-end-only gate would still send the file list — and the files — to
 // anyone who asked, which is not protection but the appearance of it.
 //
+// Three accounts skip the PIN (contractPinExempt.js). Unlock mints the same
+// token for them, for whichever of WRC or HRC they asked for, and the file
+// routes authorize that token the same way they authorize a master-PIN
+// session. Hiding the form without this would leave those routes at 401.
+//
 // Files live outside the web root (CONTRACT_STORAGE_DIR) so nginx can never
 // serve one directly; downloads always pass through this router.
 import express from 'express';
 import multer from 'multer';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { randomUUID, timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { prisma } from '../index.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { readContractUnlock } from '../services/contractUnlock.js';
+import { CONTRACT_UNLOCK_TTL, readContractUnlock, signContractUnlock } from '../services/contractUnlock.js';
+import {
+  contractPinExemptionForUser,
+  decideContractUnlock,
+  issueExemptContractUnlock,
+} from '../services/contractPinExempt.js';
 import { wakeDgx } from '../services/dgxWake.js';
 import { answerContractQuestion, DgxOfflineError } from '../services/contractQa.js';
 import { embedPagesForFile } from '../services/contractEmbeddings.js';
@@ -48,9 +57,6 @@ const MASTER_MIN_LEN = 8;
 // summary endpoint share one source of truth.
 const DOC_TYPES = ['COMMERCIAL', 'TECHNICAL', 'QUOTATION', 'FAT', 'FAC', 'OTHER'];
 const docTypeSchema = z.enum(DOC_TYPES);
-// Long enough to work through a customer without re-entering, short enough that
-// a forgotten open tab is not a standing key.
-const UNLOCK_TTL = '45m';
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 
 // Contracts arrive as documents, not archives or executables.
@@ -82,44 +88,80 @@ router.post('/unlock', authenticateToken, async (req, res) => {
   try {
     const team = String(req.body?.team || '').toUpperCase();
     const pin = String(req.body?.pin || '');
-    if (!TEAMS.has(team)) return res.status(400).json({ error: 'team must be WRC or HRC' });
-    if (!pin) return res.status(400).json({ error: 'PIN is required' });
+
+    // Email on the User row, not the numeric id. Checked before any PIN read
+    // so an exempt account never depends on a hash comparison.
+    const exemption = await contractPinExemptionForUser(prisma, req.user.userId);
+    if (exemption.exempt) {
+      const issued = issueExemptContractUnlock({
+        email: exemption.email,
+        userId: req.user.userId,
+        team,
+      });
+      if (!issued?.ok) {
+        return res.status(issued?.status || 400).json({ error: issued?.error || 'team must be WRC or HRC' });
+      }
+      console.warn(`[contracts] exempt unlock for ${issued.team} by user ${req.user.userId}`);
+      return res.json({
+        token: issued.token,
+        team: issued.team,
+        via: issued.via,
+        expiresIn: CONTRACT_UNLOCK_TTL,
+      });
+    }
 
     // The master PIN is only ever fetched for an admin, so for everyone else
     // this route behaves exactly as it did before — same queries, same replies.
-    const isAdmin = req.user.isAdmin === true;
-    const [row, master] = await Promise.all([
-      prisma.teamContractPin.findUnique({ where: { team } }),
-      isAdmin ? prisma.teamContractPin.findUnique({ where: { team: MASTER_SLOT } }) : null,
-    ]);
-    if (!row && !master) {
-      return res.status(409).json({ error: `No PIN has been set for ${team} yet. Ask an admin to set one.` });
+    // Skipped entirely when there is nothing to compare (bad team, empty PIN).
+    let teamConfigured = false;
+    let masterAvailable = false;
+    let teamPinOk = false;
+    let masterPinOk = false;
+    if (TEAMS.has(team) && pin) {
+      const isAdmin = req.user.isAdmin === true;
+      const [row, master] = await Promise.all([
+        prisma.teamContractPin.findUnique({ where: { team } }),
+        isAdmin ? prisma.teamContractPin.findUnique({ where: { team: MASTER_SLOT } }) : null,
+      ]);
+      teamConfigured = Boolean(row);
+      masterAvailable = Boolean(master);
+      if (row && await bcrypt.compare(pin, row.pinHash)) teamPinOk = true;
+      else if (master && await bcrypt.compare(pin, master.pinHash)) masterPinOk = true;
     }
 
-    let via = null;
-    if (row && await bcrypt.compare(pin, row.pinHash)) via = 'team';
-    else if (master && await bcrypt.compare(pin, master.pinHash)) via = 'master';
-
-    if (!via) {
-      // Deliberately vague and deliberately slow-ish (bcrypt already is): do not
-      // hint whether the team exists, whether a master PIN exists, or how close
-      // the guess was. A non-admin typing the master PIN lands here too.
-      console.warn(`[contracts] failed unlock for ${team} by user ${req.user.userId}`);
-      return res.status(401).json({ error: 'Incorrect PIN' });
+    const decision = decideContractUnlock({
+      exempt: false,
+      team,
+      pin,
+      teamConfigured,
+      masterAvailable,
+      teamPinOk,
+      masterPinOk,
+    });
+    if (!decision.ok) {
+      if (decision.status === 401) {
+        // Deliberately vague and deliberately slow-ish (bcrypt already is): do not
+        // hint whether the team exists, whether a master PIN exists, or how close
+        // the guess was. A non-admin typing the master PIN lands here too.
+        console.warn(`[contracts] failed unlock for ${team} by user ${req.user.userId}`);
+      }
+      return res.status(decision.status).json({ error: decision.error });
     }
     // Worth a line in the log: one credential opening any team should be
     // attributable after the fact.
-    if (via === 'master') console.warn(`[contracts] master unlock for ${team} by admin ${req.user.userId}`);
+    if (decision.via === 'master') {
+      console.warn(`[contracts] master unlock for ${decision.team} by admin ${req.user.userId}`);
+    }
 
     // The token still covers exactly ONE team no matter which PIN opened it, so
     // `where.team = req.contractTeam` downstream stays the whole story. A master
     // unlock is a second key to the same door, not a wider door.
-    const token = jwt.sign(
-      { scope: 'contract', team, userId: req.user.userId, via },
-      process.env.JWT_SECRET,
-      { expiresIn: UNLOCK_TTL },
-    );
-    res.json({ token, team, via, expiresIn: UNLOCK_TTL });
+    const token = signContractUnlock({
+      userId: req.user.userId,
+      team: decision.team,
+      via: decision.via,
+    });
+    res.json({ token, team: decision.team, via: decision.via, expiresIn: CONTRACT_UNLOCK_TTL });
   } catch (error) {
     console.error('[contracts] unlock error:', error.message);
     res.status(500).json({ error: 'Unlock failed' });
@@ -175,12 +217,19 @@ router.put('/pin', authenticateToken, async (req, res) => {
 // say "ask an admin" instead of failing at the unlock step.
 router.get('/pin-status', authenticateToken, async (req, res) => {
   try {
-    const rows = await prisma.teamContractPin.findMany({ select: { team: true } });
+    const [rows, exemption] = await Promise.all([
+      prisma.teamContractPin.findMany({ select: { team: true } }),
+      contractPinExemptionForUser(prisma, req.user.userId),
+    ]);
     // Whether a master PIN exists is only told to admins — nobody else can use
     // it, and its existence is not something the rest of the staff needs to know.
+    // `exempt` is only this caller's own account. accountTeam lets the client
+    // open WRC or HRC first; OTHER (Stefan) has no contract drawer of its own.
     res.json({
       configured: rows.map((r) => r.team).filter((t) => TEAMS.has(t)),
       master: req.user.isAdmin === true ? rows.some((r) => r.team === MASTER_SLOT) : undefined,
+      exempt: exemption.exempt,
+      ...(exemption.exempt ? { accountTeam: exemption.team } : {}),
     });
   } catch (error) {
     console.error('[contracts] pin status error:', error.message);

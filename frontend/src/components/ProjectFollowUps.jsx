@@ -19,6 +19,7 @@ import { format } from 'date-fns'
 import { followUpsAPI, usersAPI, customersAPI, contractsAPI } from '../api/api'
 import { useAuth } from '../context/AuthContext'
 import useContractUnlock from '../hooks/useContractUnlock'
+import { ContractAccessPending } from './ContractUnlockPanel'
 import { watchOpenOrdersRefresh } from '../utils/openOrdersRefresh'
 import { docTypeMeta, displayFilename } from '../constants/contract'
 import { Button, Input, Select, Textarea, Badge } from './ui'
@@ -676,7 +677,7 @@ function TimelineSuggest({ token, fileIds, followUpId, catalogue, existing, onPl
 // The unlock token does not change for those, so it cannot be the only trigger.
 function OpenOrders({ onCreate }) {
   const { user } = useAuth()
-  const { unlock, team, setTeam, doUnlock, busy, error: pinError, configured, lock } = useContractUnlock(
+  const { unlock, team, setTeam, doUnlock, busy, error: pinError, configured, lock, exempt, retryExempt } = useContractUnlock(
     user?.team === 'WRC' ? 'WRC' : 'HRC',
   )
   const [pin, setPin] = useState('')
@@ -744,6 +745,11 @@ function OpenOrders({ onCreate }) {
       </p>
 
       {!unlock ? (
+        exempt !== false ? (
+          <div className="mt-3">
+            <ContractAccessPending compact exempt={exempt} error={pinError} onRetry={retryExempt} />
+          </div>
+        ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="inline-block w-24">
             <Select value={team} onChange={(e) => setTeam(e.target.value)} className="bg-white py-1 text-xs">
@@ -762,6 +768,7 @@ function OpenOrders({ onCreate }) {
           </Button>
           {pinError && <span className="text-[11px] text-rose-600">{pinError}</span>}
         </div>
+        )
       ) : error ? (
         <p className="mt-3 text-[11px] text-rose-600">{error}</p>
       ) : orders === null ? (
@@ -818,7 +825,7 @@ function OpenOrders({ onCreate }) {
 // of filenames — the names are part of what the PIN withholds.
 function ContractPicker({ customerId, selected, onChange, note }) {
   const { user } = useAuth()
-  const { unlock, team, setTeam, doUnlock, busy, error, configured, lock } = useContractUnlock(
+  const { unlock, team, setTeam, doUnlock, busy, error, configured, lock, exempt, retryExempt } = useContractUnlock(
     user?.team === 'WRC' ? 'WRC' : 'HRC',
   )
   const [pin, setPin] = useState('')
@@ -852,6 +859,13 @@ function ContractPicker({ customerId, selected, onChange, note }) {
   }
 
   if (!unlock) {
+    if (exempt !== false) {
+      return (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <ContractAccessPending compact exempt={exempt} error={error} onRetry={retryExempt} />
+        </div>
+      )
+    }
     return (
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
         <p className="text-[11px] text-slate-500">Contract files sit behind a team PIN. Enter it to pick this customer’s commercial contract and technical agreement.</p>
@@ -991,7 +1005,7 @@ export function missingContractFields(f) {
 // ordinary project data, the filenames are not.
 function LinkedContracts({ f, catalogue, onChanged, onPatch }) {
   const { user } = useAuth()
-  const { unlock, team, setTeam, doUnlock, busy, error, configured, lock } = useContractUnlock(
+  const { unlock, team, setTeam, doUnlock, busy, error, configured, lock, exempt, retryExempt } = useContractUnlock(
     f.team === 'WRC' || f.team === 'HRC' ? f.team : (user?.team === 'WRC' ? 'WRC' : 'HRC'),
   )
   const [pin, setPin] = useState('')
@@ -1070,6 +1084,16 @@ function LinkedContracts({ f, catalogue, onChanged, onPatch }) {
       <p className="mt-0.5 text-[11px] text-slate-400">Every date on the timeline is agreed in these documents — where they disagree, the contract wins.</p>
 
       {!unlock ? (
+        exempt !== false ? (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">
+              {count > 0 ? `${count} contract file(s) linked.` : 'No contracts linked yet.'}
+            </p>
+            <div className="mt-2">
+              <ContractAccessPending compact exempt={exempt} error={error} onRetry={retryExempt} />
+            </div>
+          </div>
+        ) : (
         <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
           <p className="text-[11px] text-slate-500">
             {count > 0 ? `${count} contract file(s) linked.` : 'No contracts linked yet.'}
@@ -1094,6 +1118,7 @@ function LinkedContracts({ f, catalogue, onChanged, onPatch }) {
             {error && <span className="text-[11px] text-rose-600">{error}</span>}
           </div>
         </div>
+        )
       ) : editing ? (
         <div className="mt-3">
           <ContractPicker

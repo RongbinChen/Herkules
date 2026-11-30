@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { searchAPI, visitReportsAPI, assistantAPI } from '../api/api'
 import { useAuth } from '../context/AuthContext'
 import useContractUnlock from '../hooks/useContractUnlock'
+import { ContractAccessPending } from './ContractUnlockPanel'
 import DeleteReportButton from './visit-report/DeleteReportButton'
 import { useVRLang } from '../i18n/visitReports'
 import { statusMeta, tierMeta } from '../constants/customer'
@@ -36,7 +37,7 @@ export default function CommandSearch() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
   const [reportLang] = useVRLang()
-  const { unlock, team, setTeam, doUnlock, lock, busy, error: pinError, setError: setPinError } = useContractUnlock()
+  const { unlock, team, setTeam, switchTeam, doUnlock, lock, busy, error: pinError, setError: setPinError, exempt, retryExempt } = useContractUnlock()
   const inputRef = useRef(null)
   const [raw, setRaw] = useState('')
   const [results, setResults] = useState(null)
@@ -260,9 +261,13 @@ export default function CommandSearch() {
             {unlock ? (
               <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
                 <span>{unlock.team} contracts are unlocked in this tab. Ask AI can answer contract questions and show follow-up amounts for this team.</span>
-                <button type="button" onClick={() => { lock(); setPinOpen(false) }}
-                  className="shrink-0 rounded-lg border border-slate-200 px-2 py-1 font-semibold text-slate-500 hover:bg-slate-50">Lock</button>
+                {exempt !== true && unlock.via !== 'exempt' && (
+                  <button type="button" onClick={() => { lock(); setPinOpen(false) }}
+                    className="shrink-0 rounded-lg border border-slate-200 px-2 py-1 font-semibold text-slate-500 hover:bg-slate-50">Lock</button>
+                )}
               </div>
+            ) : exempt !== false ? (
+              <ContractAccessPending compact exempt={exempt} error={pinError} onRetry={retryExempt} team={team} onTeam={exempt === true ? switchTeam : undefined} />
             ) : (
               <form onSubmit={submitPin} className="flex flex-wrap items-end gap-2">
                 <label className="text-xs font-semibold text-slate-500">
