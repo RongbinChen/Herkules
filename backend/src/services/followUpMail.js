@@ -1,15 +1,54 @@
 // Mail for project follow-up milestones.
 //
 // Same shape as hotProjectMail.js: no database access, the caller passes the
-// recipients and the record. One mail per milestone per day — the sweep in
-// followUps.js decides when; this file only decides what it says.
+// record and the responsible person. One mail per milestone per day — the
+// sweep in followUps.js decides when; this file decides who is addressed and
+// what the mail says.
+//
+// The addressee is that person only. These notices used to CC Stefan Elze and
+// blind-copy Rongbin Chen on every record. Neither standing copy is sent.
+// Either of them still receives the mail when he owns the record, as To.
+// A passed-in cc or bcc is ignored, so an older caller cannot put a standing
+// copy back.
 import { sendMail } from './mailer.js';
 import { renderEmail } from './emailTemplate.js';
 
 const NOTE = {
-  en: 'Sent to whoever is following this project up, as its dates come due.',
-  zh: '项目执行到期提醒，发给该项目的跟进人。',
+  en: 'Sent to the person responsible for this milestone, as its date comes due.',
+  zh: '节点到期提醒，发给这条节点的负责人。',
 };
+
+function cleanEmail(addr) {
+  const s = String(addr || '').trim();
+  return s || null;
+}
+
+/**
+ * Envelope for a project follow-up progress / due / reminder notice.
+ *
+ * To is the person responsible for this record: the milestone owner when
+ * that row has one, otherwise the follow-up owner. A milestone owner with
+ * no address does not fall through to the follow-up owner — the notice
+ * stays with the assigned person and is simply not mailed.
+ *
+ * CC and BCC are empty. The notice goes to that one address.
+ */
+export function followUpReminderEnvelope({
+  milestoneOwner = null,
+  followUpOwner = null,
+  to = null,
+} = {}) {
+  const person = milestoneOwner || followUpOwner || null;
+  // A chosen person with a blank address stays the addressee. Falling through
+  // to `to` or to the other owner would mail somebody the record did not name.
+  const toAddr = person ? cleanEmail(person.email) : cleanEmail(to);
+  return {
+    person,
+    to: toAddr,
+    cc: null,
+    bcc: null,
+  };
+}
 
 const fmt = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '—');
 
@@ -24,8 +63,9 @@ function subjectLine({ followUp, name, due }) {
   return `[Herkules 项目跟进] ${followUp.title} — ${name}（${tag}）`;
 }
 
-export async function milestoneReminderMail({ to, cc, bcc, milestone, followUp, meta, due }) {
-  if (!to) return false;
+export function milestoneReminderPayload({ to, milestone, followUp, meta, due }) {
+  const delivery = followUpReminderEnvelope({ to });
+  if (!delivery.to) return null;
   const nameZh = milestone.label || meta?.zh || milestone.kind;
   const nameEn = milestone.label || meta?.en || milestone.kind;
 
@@ -50,29 +90,37 @@ export async function milestoneReminderMail({ to, cc, bcc, milestone, followUp, 
         zh: `该节点还有 ${due.delta} 天到期（${fmt(milestone.dueDate)}）。`,
       };
 
+  const mail = renderEmail({
+    // An overdue date is the one case where the mail should look different
+    // from every other notification in the inbox.
+    tone: due.urgency === 'overdue' ? 'alert' : 'info',
+    title: {
+      en: `${nameEn} — ${followUp.title}`,
+      zh: `${nameZh} — ${followUp.title}`,
+    },
+    intro,
+    facts,
+    action: {
+      label: { en: 'Open in Herkules CRM', zh: '在系统中查看' },
+      url: `https://www.herkulesgroup-china.com/followups/${followUp.id}`,
+    },
+    note: NOTE,
+  });
+  return {
+    to: delivery.to,
+    cc: delivery.cc,
+    bcc: delivery.bcc,
+    subject: subjectLine({ followUp, name: nameZh, due }),
+    text: mail.text,
+    html: mail.html,
+  };
+}
+
+export async function milestoneReminderMail(args) {
+  const payload = milestoneReminderPayload(args);
+  if (!payload) return false;
   try {
-    const mail = renderEmail({
-      // An overdue date is the one case where the mail should look different
-      // from every other notification in the inbox.
-      tone: due.urgency === 'overdue' ? 'alert' : 'info',
-      title: {
-        en: `${nameEn} — ${followUp.title}`,
-        zh: `${nameZh} — ${followUp.title}`,
-      },
-      intro,
-      facts,
-      action: {
-        label: { en: 'Open in Herkules CRM', zh: '在系统中查看' },
-        url: `https://www.herkulesgroup-china.com/followups/${followUp.id}`,
-      },
-      note: NOTE,
-    });
-    return await sendMail({
-      to, cc, bcc,
-      subject: subjectLine({ followUp, name: nameZh, due }),
-      text: mail.text,
-      html: mail.html,
-    });
+    return await sendMail(payload);
   } catch (err) {
     console.error(`[followups] mail failed: ${err.message}`);
     return false;

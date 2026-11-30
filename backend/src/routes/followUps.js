@@ -428,20 +428,22 @@ router.post('/:id/milestones/:kind/notify', async (req, res) => {
     if (!canManage(m.followUp, req.user)) return res.status(403).json({ error: 'Only the owner, the creator or an admin can send this' });
     if (!m.dueDate) return res.status(400).json({ error: 'This milestone has no date yet' });
 
-    const person = m.owner || m.followUp.owner;
-    if (!person?.email) return res.status(400).json({ error: 'Nobody with an email address is assigned to this milestone' });
+    const { to, cc, bcc } = reminderRecipients({
+      milestoneOwner: m.owner,
+      followUpOwner: m.followUp.owner,
+    });
+    if (!to) return res.status(400).json({ error: 'Nobody with an email address is assigned to this milestone' });
 
-    const { cc, bcc } = await reminderRecipients(person.email);
     // A manual send reports the real standing of the date, not a fixed
     // "reminder" wording — asking for it the day after it slipped should say
     // so. reminderDue() returns null when nothing is due, so fall back.
     const due = reminderDue({ ...m, lastRemindedOn: null }) || { urgency: 'upcoming', delta: 0 };
     const ok = await milestoneReminderMail({
-      to: person.email, cc, bcc,
+      to,
       milestone: m, followUp: m.followUp,
       meta: MILESTONE_BY_KIND.get(m.kind), due,
     });
-    res.json({ sent: ok, to: person.email, cc, bcc: bcc ? '(bcc)' : null });
+    res.json({ sent: ok, to, cc, bcc: bcc ? '(bcc)' : null });
   } catch (error) {
     console.error('Error sending milestone notification:', error);
     res.status(500).json({ error: 'Failed to send' });
