@@ -158,6 +158,97 @@ test('docx import keeps the workshop photo and drops the header logo and letterh
   assert.equal(fresh[0].height, 240);
   assert.match(fresh[0].nearby, /roll shop/);
   assert.match(fresh[0].nearby, /bed was open/);
+  assert.equal(fresh[0].originalCaption, undefined);
+});
+
+const MILLING = 'milling carriage recently painted with orange, as a standard request of Dongfang';
+const GANTRY = 'One gantry type milling machine with 5x18m table, from Wuhan Heavy';
+
+function captionDocx() {
+  const document = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Visited the roll shop. (11.0396).</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rId10"/></w:drawing><w:pict><v:imagedata r:id="rId10"/></w:pict></w:r></w:p>
+    <w:p/>
+    <w:p>
+      <w:r><w:rPr><w:i/><w:iCs/></w:rPr><w:t>(milling carriage recently painted with orange, </w:t></w:r>
+      <w:r><w:rPr><w:i/></w:rPr><w:t>as a standard request of Dongfang)</w:t></w:r>
+    </w:p>
+    <w:p><w:r><w:t>Visits of several other machines in the shop.</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rId11"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:t>(One gantry type milling machine with 5x18m table, from Wuhan Heavy)</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rId12"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:t>The bed was open for inspection.</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rId13"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>North wall of the assembly hall</w:t></w:r></w:p>
+    <w:p><w:r><w:drawing><a:blip r:embed="rId14"/></w:drawing></w:r></w:p>
+    <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>The earlier quotation is still the one the customer wants to discuss.</w:t></w:r></w:p>
+    <w:p>
+      <w:r><w:drawing><a:blip r:embed="rId15"/></w:drawing></w:r>
+      <w:r><w:rPr><w:i/></w:rPr><w:t>(spindle housing on the bench)</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>See below.</w:t></w:r>
+      <w:r><w:drawing><a:blip r:embed="rId16"/></w:drawing></w:r>
+      <w:r><w:t>(orange carriage)</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><a:blip r:embed="rId17"/></w:drawing></w:r>
+      <w:r><w:t>The bed was open.</w:t></w:r>
+    </w:p>
+    <w:p><w:r><w:t>(this parenthetical is the next paragraph, not the caption)</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+  <Relationship Id="rId11" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>
+  <Relationship Id="rId12" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image3.png"/>
+  <Relationship Id="rId13" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image4.png"/>
+  <Relationship Id="rId14" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image5.png"/>
+  <Relationship Id="rId15" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image6.png"/>
+  <Relationship Id="rId16" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image7.png"/>
+  <Relationship Id="rId17" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image8.png"/>
+</Relationships>`;
+  const media = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+    name: `word/media/image${n}.png`,
+    data: png(320, 240, [n * 20, 40, 80]),
+  }));
+  return zip([
+    { name: 'word/document.xml', data: Buffer.from(document) },
+    { name: 'word/_rels/document.xml.rels', data: Buffer.from(rels) },
+    ...media,
+  ]);
+}
+
+test('docx import keeps the caption written under a photo and ignores the next prose line', () => {
+  const { fresh } = gatherPhotoCandidates({ docxBuffer: captionDocx(), existing: [] });
+  const byName = Object.fromEntries(fresh.map((photo) => [photo.name, photo.originalCaption || '']));
+  assert.equal(fresh.length, 8);
+  assert.equal(byName['image1.png'], MILLING);
+  assert.equal(byName['image2.png'], GANTRY);
+  assert.equal(byName['image2.png'].includes('5×'), false);
+  assert.equal(byName['image3.png'], '');
+  assert.equal(byName['image4.png'], 'North wall of the assembly hall');
+  assert.equal(byName['image5.png'], '');
+  assert.equal(byName['image6.png'], 'spindle housing on the bench');
+  assert.equal(byName['image7.png'], 'orange carriage');
+  assert.equal(byName['image8.png'], '');
+  assert.match(fresh.find((photo) => photo.name === 'image3.png').nearby, /bed was open for inspection/);
+});
+
+test('an original caption is not stored as its own attachment field', () => {
+  const clean = sanitizeAttachment({
+    name: 'image2.png',
+    kind: 'image',
+    storedName: 'image2.png',
+    caption: GANTRY,
+    originalCaption: 'should not be stored',
+  });
+  assert.equal(clean.originalCaption, undefined);
+  assert.equal(clean.caption, GANTRY);
+  assert.equal(Object.hasOwn(clean, 'originalCaption'), false);
 });
 
 test('an uploaded letterhead is not stored, and bytes already on the report are not duplicated', () => {

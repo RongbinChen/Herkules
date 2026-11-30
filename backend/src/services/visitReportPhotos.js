@@ -15,6 +15,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import path from 'path';
 import { inflateRawSync } from 'zlib';
 import { fileURLToPath } from 'url';
+import { originalCaptionText } from '../../../shared/inlineBodyPhotos.js';
 import { storedAttachmentTargets } from './visitReportAccess.js';
 
 const SERVICE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -241,8 +242,140 @@ function findMedia(entries, target) {
   }) || null;
 }
 
+function decodeXmlText(value) {
+  return String(value || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    });
+}
+
+// Top-level paragraphs, keeping a text box's inner paragraphs inside the
+// outer one so "the next paragraph" is the next line in the story.
+function wordParagraphs(xml) {
+  const source = String(xml || '');
+  const paras = [];
+  const re = /<w:p\b[^>]*\/>|<w:p\b[^>]*>|<\/w:p>/g;
+  let depth = 0;
+  let start = -1;
+  let match;
+  while ((match = re.exec(source))) {
+    const tag = match[0];
+    if (tag.endsWith('/>')) {
+      if (depth === 0) paras.push(tag);
+      continue;
+    }
+    if (tag.startsWith('</')) {
+      if (depth > 0) depth -= 1;
+      if (depth === 0 && start >= 0) {
+        paras.push(source.slice(start, match.index + tag.length));
+        start = -1;
+      }
+      continue;
+    }
+    if (depth === 0) start = match.index;
+    depth += 1;
+  }
+  return paras;
+}
+
+function paragraphVisibleText(paraXml) {
+  const stripped = String(paraXml || '')
+    .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/g, '')
+    .replace(/<w:pict\b[\s\S]*?<\/w:pict>/g, '')
+    .replace(/<w:del\b[\s\S]*?<\/w:del>/g, '')
+    .replace(/<w:(?:tab|br|cr)\b[^>]*\/>/g, ' ');
+  const texts = [...stripped.matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/g)].map((item) => decodeXmlText(item[1]));
+  return texts.join('').replace(/\s+/g, ' ').trim();
+}
+
+function runPropertiesItalic(rPr) {
+  const tags = String(rPr || '').match(/<w:(?:i|iCs)\b[^>]*\/?>/gi) || [];
+  if (!tags.length) return false;
+  return tags.some((tag) => !/w:val\s*=\s*"(?:0|false|off)"/i.test(tag));
+}
+
+function paragraphFullyItalic(paraXml) {
+  const source = String(paraXml || '')
+    .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/g, '')
+    .replace(/<w:pict\b[\s\S]*?<\/w:pict>/g, '')
+    .replace(/<w:del\b[\s\S]*?<\/w:del>/g, '');
+  const runRe = /<w:r\b[^>]*>[\s\S]*?<\/w:r>/g;
+  let saw = false;
+  let run;
+  while ((run = runRe.exec(source))) {
+    const text = paragraphVisibleText(run[0]);
+    if (!/[\p{L}\p{N}]/u.test(text)) continue;
+    saw = true;
+    const rPr = run[0].match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] || '';
+    if (!runPropertiesItalic(rPr)) return false;
+  }
+  return saw;
+}
+
+// Text that follows the picture in the same paragraph. A Word fallback
+// (drawing plus VML pict) is still one picture; the caption is what comes
+// after the last of those. Text in front of the picture stays body text.
+function textAfterImage(paraXml) {
+  const source = String(paraXml || '');
+  const re = /<w:drawing\b[\s\S]*?<\/w:drawing>|<w:pict\b[\s\S]*?<\/w:pict>/g;
+  let end = -1;
+  let match;
+  while ((match = re.exec(source))) end = match.index + match[0].length;
+  if (end < 0) return null;
+  return source.slice(end);
+}
+
+// The line directly under this picture, when it is a caption. Prose in the
+// next paragraph is left for the model. Blank paragraphs between the picture
+// and the caption are skipped.
+function captionForImageParagraph(paragraphs, index) {
+  const para = paragraphs[index];
+  const ids = [...new Set([...para.matchAll(/r:(?:embed|id)="(rId\d+)"/g)].map((item) => item[1]))];
+  if (ids.length !== 1) return '';
+  const after = textAfterImage(para);
+  if (after == null) return '';
+  const afterText = paragraphVisibleText(after);
+  if (afterText) return originalCaptionText(afterText, { italic: paragraphFullyItalic(after) });
+  let blanks = 0;
+  for (let i = index + 1; i < paragraphs.length; i += 1) {
+    const text = paragraphVisibleText(paragraphs[i]);
+    if (!text) {
+      blanks += 1;
+      if (blanks > 2) return '';
+      continue;
+    }
+    if (/r:(?:embed|id)="rId\d+"/.test(paragraphs[i])) return '';
+    return originalCaptionText(text, { italic: paragraphFullyItalic(paragraphs[i]) });
+  }
+  return '';
+}
+
+function captionsByRelationship(xml) {
+  const captions = new Map();
+  const paragraphs = wordParagraphs(xml);
+  paragraphs.forEach((para, index) => {
+    const ids = [...new Set([...para.matchAll(/r:(?:embed|id)="(rId\d+)"/g)].map((item) => item[1]))];
+    if (ids.length !== 1) return;
+    const caption = captionForImageParagraph(paragraphs, index);
+    if (caption) captions.set(ids[0], caption);
+  });
+  return captions;
+}
+
 // Images referenced from the document body. Header and footer relationships
 // (letterhead logos) are not walked. Size filtering happens afterwards.
+// originalCaption is the line already written under the picture, when that
+// line is a caption. It is not stored as its own field.
 export function extractDocxImages(buffer) {
   if (!buffer || !buffer.length) return [];
   let entries = [];
@@ -252,6 +385,7 @@ export function extractDocxImages(buffer) {
   if (!docEntry) return [];
   const xml = docEntry.data.toString('utf8');
   const rels = parseRels(relEntry ? relEntry.data.toString('utf8') : '');
+  const captions = captionsByRelationship(xml);
   const images = [];
   const seen = new Set();
   const re = /r:(?:embed|id)="(rId\d+)"/g;
@@ -273,6 +407,7 @@ export function extractDocxImages(buffer) {
       nearby: nearbyText(xml, match.index),
       sha256: sha256(media.data),
       source: 'docx',
+      ...(captions.get(match[1]) ? { originalCaption: captions.get(match[1]) } : {}),
     });
   }
   return images;
@@ -437,6 +572,7 @@ export function gatherPhotoCandidates({ uploads = [], docxBuffer = null, existin
       nearby: image.nearby || '',
       sha256: digest,
       source: image.source || 'upload',
+      ...(image.originalCaption ? { originalCaption: image.originalCaption } : {}),
     });
   }
   return { existing: prev, fresh };

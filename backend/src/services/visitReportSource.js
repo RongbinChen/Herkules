@@ -1,6 +1,7 @@
 // Word import keeps the document text as the body. A model may write the
 // summary and the separate target list. It does not get to replace the body.
-import { unzipSync } from './visitReportPhotos.js';
+import { originalCaptionsFromMarkdown } from '../../../shared/inlineBodyPhotos.js';
+import { cleanCaption, unzipSync } from './visitReportPhotos.js';
 import { SUMMARY_MODEL } from './visitReport.js';
 import { stripEmphasis } from '../../../shared/markdownEmphasis.js';
 import { isChromeParagraph, isUsableSourceTitle, letterheadMetaFields, mergeLetterheadHeaderMeta, parseOriginalBody } from '../../../shared/originalBodyBlocks.js';
@@ -517,18 +518,39 @@ export function reprocessPreservedFromRawNotes(report) {
   };
 }
 
-// Captions are optional. A missing key, a rejection, or a timeout must not
+// Prefer the caption already written under the picture in the converted
+// body. The document XML caption is the fallback when the converter did not
+// keep that line next to the image. Neither path rewrites originalBody.
+export function applyOriginalCaptions(photos, markdown) {
+  const byFile = originalCaptionsFromMarkdown(markdown);
+  return (Array.isArray(photos) ? photos : []).map((photo) => {
+    if (!photo || typeof photo !== 'object') return photo;
+    const base = String(photo.name || '').split(/[/\\]/).pop().toLowerCase();
+    const fromBody = base ? (byFile.get(base) || '') : '';
+    const fromDocument = cleanCaption(photo.originalCaption);
+    const caption = fromBody || fromDocument;
+    const next = { ...photo };
+    delete next.originalCaption;
+    if (caption) next.originalCaption = caption;
+    return next;
+  });
+}
+
+// Captions are optional. A line already written under the photo is kept as
+// the gallery caption and is not sent to the model. A photo with no such
+// line is still drafted. A missing key, a rejection, or a timeout must not
 // drop the body. Empty caption means none was written. Nothing is invented.
 export async function enrichPreservedPhotos(fresh, { captionImage, writePhoto, geminiConfigured }) {
   const warnings = [];
   const saved = [];
   const list = Array.isArray(fresh) ? fresh : [];
-  if (list.length && !geminiConfigured) {
-    warnings.push({ code: 'caption-unavailable', count: list.length });
+  const needsDraft = list.filter((photo) => !cleanCaption(photo?.originalCaption));
+  if (needsDraft.length && !geminiConfigured) {
+    warnings.push({ code: 'caption-unavailable', count: needsDraft.length });
   }
   for (const photo of list) {
-    let caption = '';
-    if (geminiConfigured) {
+    let caption = cleanCaption(photo?.originalCaption);
+    if (!caption && geminiConfigured) {
       try {
         caption = String(await captionImage(photo) || '').trim();
       } catch {

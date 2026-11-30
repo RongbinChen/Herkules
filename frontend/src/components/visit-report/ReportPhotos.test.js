@@ -29,6 +29,9 @@ test('the gallery is bilingual, shows captions, and hides when there is nothing 
   assert.match(zh, /报告图片/)
   assert.match(zh, /车间里的磨床床身/)
   assert.match(zh, /重新生成说明/)
+  assert.match(zh, /点击文字即可修改说明。/)
+  assert.match(zh, /data-caption-hint/)
+  assert.doesNotMatch(zh, /Click the text to edit this caption/)
   assert.match(zh, /查看大图/)
   assert.doesNotMatch(zh, /Report photos/)
   assert.match(zh, /<textarea/)
@@ -42,6 +45,8 @@ test('the gallery is bilingual, shows captions, and hides when there is nothing 
   assert.match(en, /text-sm font-normal leading-relaxed text-slate-600/)
   assert.doesNotMatch(en, /<textarea/)
   assert.doesNotMatch(en, /Regenerate caption/)
+  assert.doesNotMatch(en, /data-caption-hint/)
+  assert.doesNotMatch(en, /Click the text to edit this caption/)
   assert.doesNotMatch(en, /line-clamp/)
   assert.doesNotMatch(en, /报告图片/)
 })
@@ -69,14 +74,26 @@ test('reading a finalized report has no caption editor; editing the whole report
   assert.match(read, /Worn worm rack components of the table drive/)
   assert.doesNotMatch(read, /<textarea/)
   assert.doesNotMatch(read, /Regenerate caption/)
+  assert.doesNotMatch(read, /data-caption-hint/)
+  assert.doesNotMatch(read, /Click the text to edit this caption/)
   assert.match(read, />Edit</)
 
   const editing = renderToStaticMarkup(createElement(VisitReportModal, {
     report, startEditing: true, lang: 'en', currentUserId: 7, onClose: () => {}, onSaved: () => {},
   }))
   assert.match(editing, /data-caption-editor/)
+  assert.match(editing, /data-caption-hint/)
+  assert.match(editing, /Click the text to edit this caption\./)
+  assert.doesNotMatch(editing, /点击文字即可修改说明/)
   assert.match(editing, /Regenerate caption/)
   assert.match(editing, /Save &amp; Finalize|Save & Finalize/)
+
+  const editingZh = renderToStaticMarkup(createElement(VisitReportModal, {
+    report, startEditing: true, lang: 'zh', currentUserId: 7, onClose: () => {}, onSaved: () => {},
+  }))
+  assert.match(editingZh, /点击文字即可修改说明。/)
+  assert.match(editingZh, /重新生成说明/)
+  assert.doesNotMatch(editingZh, /Click the text to edit this caption/)
 })
 
 test('the detail page does not edit captions, and save keeps the latest draft', () => {
