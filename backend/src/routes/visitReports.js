@@ -39,6 +39,7 @@ import {
   writePhotoFiles,
 } from '../services/visitReportPhotos.js';
 import {
+  applyOriginalCaptions,
   assembleFromDocx,
   assertPreservedContent,
   enrichPreservedPhotos,
@@ -345,7 +346,8 @@ async function respondPreservedImport(req, res, { doc, files, customerId, visitD
     existing: parseExistingAttachments(req.body.existingAttachments),
   });
   const language = sourceLanguage(packed.originalBody);
-  const enriched = await enrichPreservedPhotos(gathered.fresh, {
+  const captionedFresh = applyOriginalCaptions(gathered.fresh, packed.originalBody);
+  const enriched = await enrichPreservedPhotos(captionedFresh, {
     geminiConfigured: isGeminiConfigured(),
     captionImage: async (photo) => {
       const prompt = buildCaptionPrompt({

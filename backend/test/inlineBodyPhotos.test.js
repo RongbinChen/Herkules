@@ -4,6 +4,8 @@ import {
   displayablePhotos,
   embedInlinePhotos,
   leftoverPhotos,
+  originalCaptionText,
+  originalCaptionsFromMarkdown,
   renderOriginalBodyMarkdown,
   splitTextWithPhotos,
 } from '../../shared/inlineBodyPhotos.js'
@@ -350,4 +352,127 @@ test('an italic sentence that is not a photo caption stays, and a Word label und
   assert.match(gallery, /temperature-controlled room/)
   assert.match(gallery, /remains on site/)
   assert.match(gallery, /spindle housing waiting for inspection/)
+})
+
+const MILLING = 'milling carriage recently painted with orange, as a standard request of Dongfang'
+const GANTRY = 'One gantry type milling machine with 5x18m table, from Wuhan Heavy'
+
+test('a Word caption under a photo is the parenthetical or italic line, not nearby prose', () => {
+  assert.equal(originalCaptionText(`*(${MILLING})*`), MILLING)
+  assert.equal(originalCaptionText(`(${GANTRY})`), GANTRY)
+  assert.equal(originalCaptionText('（龙门铣，来自武汉重工）'), '龙门铣，来自武汉重工')
+  assert.equal(originalCaptionText('*North wall of the assembly hall*'), 'North wall of the assembly hall')
+  assert.equal(originalCaptionText('*The earlier quotation is still the one the customer wants to discuss.*'), '')
+  assert.equal(originalCaptionText('*Next visit:*'), '')
+  assert.equal(originalCaptionText('The bed was open for inspection.'), '')
+  assert.equal(originalCaptionText('See the note (11.0396) and the rail type (table or gantry movement).'), '')
+  assert.equal(originalCaptionText('(this parenthetical) (and another)'), '')
+
+  const body = [
+    'This is refernce visit on our machine requested by COSCO Yangzhou project team. (11.0396). The rail type (table or gantry movement) is still open.',
+    '',
+    '![](media/image1.png){width="6.495833333333334in" height="3.934722222222222in"}',
+    '',
+    `*(${MILLING})*`,
+    '',
+    'Visits of several other machines in the shop: deep hole drilling machine from VARINELLI.',
+    '',
+    '![](media/image2.png){width="6.2in" height="4.1in"}',
+    '',
+    `(${GANTRY})`,
+    '',
+    '![](media/image3.png){width="6in" height="4in"}',
+    '',
+    'The bed was open for inspection.',
+    '',
+    '![](media/image4.png){width="5in" height="3in"}',
+    '',
+    '*North wall of the assembly hall*',
+    '',
+    '![](media/image5.png){width="5in" height="3in"}',
+    '',
+    '*The earlier quotation is still the one the customer wants to discuss.*',
+  ].join('\n')
+  const captions = originalCaptionsFromMarkdown(body)
+  assert.equal(captions.get('image1.png'), MILLING)
+  assert.equal(captions.get('image2.png'), GANTRY)
+  assert.equal(captions.has('image3.png'), false)
+  assert.equal(captions.get('image4.png'), 'North wall of the assembly hall')
+  assert.equal(captions.has('image5.png'), false)
+  assert.equal(captions.has('image9.png'), false)
+
+  const joined = originalCaptionsFromMarkdown([
+    '![](media/image1.png){width="6in" height="4in"}',
+    `*(${MILLING})*`,
+  ].join('\n'))
+  assert.equal(joined.get('image1.png'), MILLING)
+})
+
+test('gallery captions taken from Word lines are not repeated in the body', () => {
+  const source = [
+    'Reference visit for the Yangzhou machines. (11.0396).',
+    '',
+    '![](media/image1.png){width="6.495833333333334in" height="3.934722222222222in"}',
+    '',
+    `*(${MILLING})*`,
+    '',
+    'Visits of several other machines in the shop.',
+    '',
+    '![](media/image2.png){width="6.2in" height="4.1in"}',
+    '',
+    `(One gantry type milling machine with 5×18m table, from Wuhan Heavy)`,
+    '',
+    '![](media/image3.png){width="6in" height="4in"}',
+    '',
+    'The bed was open for inspection.',
+    '',
+    '![](media/image5.png){width="5in" height="3in"}',
+    '',
+    '*The earlier quotation is still the one the customer wants to discuss.*',
+  ].join('\n')
+  const photos = [
+    { storedName: 'a.png', kind: 'image', name: 'image1.png', caption: MILLING, markdownPath: 'photo-1.jpg' },
+    { storedName: 'b.png', kind: 'image', name: 'image2.png', caption: GANTRY, markdownPath: 'photo-2.jpg' },
+    { storedName: 'c.png', kind: 'image', name: 'image3.png', caption: 'A floor boring machine at work', markdownPath: 'photo-3.jpg' },
+    { storedName: 'e.png', kind: 'image', name: 'image5.png', caption: 'A spindle housing waiting for inspection.', markdownPath: 'photo-5.jpg' },
+  ]
+  const content = { bodySource: 'original', originalBody: source }
+  const md = reportToMarkdown({ title: 'Dongfang visit', content }, { photos })
+  assert.equal(content.originalBody, source)
+
+  const body = md.split('## Report photos')[0]
+  assert.doesNotMatch(body, /!\[\]\(media\/|\{width=/)
+  assert.doesNotMatch(body, /milling carriage recently painted/)
+  assert.doesNotMatch(body, /One gantry type milling machine/)
+  assert.doesNotMatch(body, /5×18m|5x18m/)
+  assert.doesNotMatch(body, /See the photo below: milling carriage/)
+  assert.doesNotMatch(body, /See the photo below: One gantry/)
+  assert.match(body, /\(11\.0396\)/)
+  assert.match(body, /Visits of several other machines in the shop/)
+  assert.match(body, /The bed was open for inspection/)
+  assert.match(body, /See the photo below: A floor boring machine at work\./)
+  assert.match(body, /\*The earlier quotation is still the one the customer wants to discuss\.\*/)
+  assert.doesNotMatch(body, /See the photo below: The earlier quotation/)
+
+  const gallery = md.slice(md.indexOf('## Report photos'))
+  assert.match(gallery, new RegExp(MILLING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.match(gallery, /5x18m table, from Wuhan Heavy/)
+  assert.match(gallery, /A floor boring machine at work/)
+  assert.equal(source.includes('5×18m'), true)
+})
+
+test('a parenthetical caption stays in the body when the gallery caption is a different draft', () => {
+  const source = [
+    '![](media/image1.png){width="6in" height="4in"}',
+    '',
+    `(${MILLING})`,
+  ].join('\n')
+  const photos = [
+    { storedName: 'a.png', kind: 'image', name: 'image1.png', caption: 'An orange machine part on the shop floor', markdownPath: 'photo-1.jpg' },
+  ]
+  const md = reportToMarkdown({ title: 'Saved visit', content: { bodySource: 'original', originalBody: source } }, { photos })
+  const body = md.split('## Report photos')[0]
+  assert.match(body, new RegExp(MILLING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.match(body, /See the photo below: An orange machine part on the shop floor\./)
+  assert.doesNotMatch(body, /media\/image/)
 })

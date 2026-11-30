@@ -8,7 +8,8 @@ import useReportPhotoSrcs from './useReportPhotoSrcs'
 // the parent, so they are not repeated. No photos → render nothing.
 //
 // Reading (the detail page, and the modal before Edit) is static text.
-// Caption fields and Regenerate exist only while the whole report is being edited.
+// Caption fields, the edit hint, and Regenerate exist only while the whole
+// report is being edited.
 export default function ReportPhotos({
   lang = 'en',
   photos,
@@ -126,6 +127,7 @@ function CaptionEditor({ photo, busy, t, onCaptionChange, onRegenerate }) {
         onChange={(event) => onCaptionChange?.(photo, event.target.value)}
         className="mt-1.5 box-border w-full min-w-0 resize-none overflow-hidden rounded-md border border-slate-200 bg-white px-2 py-1.5 text-sm font-normal leading-relaxed text-slate-700"
       />
+      <p data-caption-hint className="mt-1 text-xs font-normal leading-snug text-slate-500">{t.captionEditHint}</p>
       {onRegenerate && (
         <button
           type="button"

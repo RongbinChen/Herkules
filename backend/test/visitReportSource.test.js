@@ -12,6 +12,7 @@ import { sanitizeAttachment } from '../src/services/visitReportPhotos.js';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  applyOriginalCaptions,
   assembleFromDocx,
   assembleOriginalBody,
   assertPreservedContent,
@@ -619,7 +620,8 @@ test('another report cannot claim this report\'s original Word file', async () =
   assert.doesNotMatch(save, /imageAttachments\(existing\.attachments\)\.map/);
   const importer = route.slice(route.indexOf('async function respondPreservedImport'), route.indexOf('router.post(\'/generate\''));
   assert.doesNotMatch(importer, /status\(503\)/);
-  assert.match(importer, /enrichPreservedPhotos/);
+  assert.match(importer, /applyOriginalCaptions\(gathered\.fresh, packed\.originalBody\)/);
+  assert.match(importer, /enrichPreservedPhotos\(captionedFresh/);
   assert.match(importer, /sourceMeta\(packed\.originalBody\)/);
   assert.match(importer, /visitDate: recognizedVisitDate/);
   assert.doesNotMatch(importer, /meta\.visitDate\s*\|\|\s*visitDate/);
@@ -697,4 +699,91 @@ test('export keeps body emphasis marks and writes a clean title heading', () => 
   assert.doesNotMatch(md, /^# \*\*Telephone Call Report\*\*/m);
   assert.match(md, /\*\*\[Project briefing:\]\{\.underline\}\*\*/);
   assert.match(md, /\*\*\*Example Power Research Institute Co\., Ltd\.\*\*\*/);
+});
+
+const MILLING = 'milling carriage recently painted with orange, as a standard request of Dongfang';
+const GANTRY = 'One gantry type milling machine with 5x18m table, from Wuhan Heavy';
+
+test('Word import uses the caption under a photo and still drafts one when there is none', async () => {
+  const body = [
+    'This is refernce visit on our machine requested by COSCO Yangzhou project team. (11.0396).',
+    '',
+    '![](media/image1.png){width="6.495833333333334in" height="3.934722222222222in"}',
+    '',
+    `*(${MILLING})*`,
+    '',
+    'Visits of several other machines in the shop.',
+    '',
+    '![](media/image2.png){width="6.2in" height="4.1in"}',
+    '',
+    `(${GANTRY})`,
+    '',
+    '![](media/image3.png){width="6in" height="4in"}',
+    '',
+    'The bed was open for inspection.',
+  ].join('\n');
+  const snapshot = body;
+  const photos = [
+    { name: 'image1.png', originalCaption: 'XML caption that must not replace the body line' },
+    { name: 'image2.png', originalCaption: 'XML caption for the gantry' },
+    { name: 'image3.png' },
+    { name: 'media/image9.png', originalCaption: '主轴箱待检' },
+  ];
+  const applied = applyOriginalCaptions(photos, body);
+  assert.equal(body, snapshot);
+  assert.equal(applied[0].originalCaption, MILLING);
+  assert.equal(applied[1].originalCaption, GANTRY);
+  assert.equal(applied[2].originalCaption, undefined);
+  assert.equal(applied[3].originalCaption, '主轴箱待检');
+  assert.equal(applied[0].name, 'image1.png');
+
+  const calls = [];
+  const drafted = await enrichPreservedPhotos(applied, {
+    geminiConfigured: true,
+    captionImage: async (photo) => {
+      calls.push(photo.name);
+      return `AI draft for ${photo.name}`;
+    },
+    writePhoto: async (photo) => ({
+      name: photo.name,
+      storedName: photo.name,
+      kind: 'image',
+      caption: photo.caption,
+      originalCaption: photo.originalCaption,
+    }),
+  });
+  assert.deepEqual(calls, ['image3.png']);
+  assert.equal(drafted.photos[0].caption, MILLING);
+  assert.equal(drafted.photos[1].caption, GANTRY);
+  assert.equal(drafted.photos[1].caption.includes('5×'), false);
+  assert.equal(drafted.photos[2].caption, 'AI draft for image3.png');
+  assert.equal(drafted.photos[3].caption, '主轴箱待检');
+  assert.equal(drafted.warnings.length, 0);
+  assert.equal(body, snapshot);
+
+  let blocked = false;
+  const offline = await enrichPreservedPhotos(applied, {
+    geminiConfigured: false,
+    captionImage: async () => { blocked = true; return 'should not run'; },
+    writePhoto: async (photo) => ({ storedName: photo.name, caption: photo.caption }),
+  });
+  assert.equal(blocked, false);
+  assert.equal(offline.photos[0].caption, MILLING);
+  assert.equal(offline.photos[2].caption, '');
+  assert.equal(offline.warnings.length, 1);
+  assert.equal(offline.warnings[0].code, 'caption-unavailable');
+  assert.equal(offline.warnings[0].count, 1);
+
+  const failed = await enrichPreservedPhotos(
+    [{ name: 'image1.png', originalCaption: MILLING }, { name: 'image3.png' }],
+    {
+      geminiConfigured: true,
+      captionImage: async () => { throw new Error('timeout'); },
+      writePhoto: async (photo) => ({ storedName: photo.name, caption: photo.caption }),
+    },
+  );
+  assert.equal(failed.photos[0].caption, MILLING);
+  assert.equal(failed.photos[1].caption, '');
+  assert.equal(failed.warnings.length, 1);
+  assert.equal(failed.warnings[0].code, 'caption-failed');
 });

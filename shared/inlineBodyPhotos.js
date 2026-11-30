@@ -5,9 +5,10 @@
 //
 // Pandoc's own image syntax (`![](media/image1.png){width="…" height="…"}`
 // and close variants) is not a second copy of the photo. The picture stays
-// in the gallery. A following italic line that is the Word caption for that
-// mark is dropped with the mark. Any other mark becomes a short note that
-// names that gallery caption.
+// in the gallery. A following Word caption (an italic label, or a line
+// wrapped in parentheses) is dropped with the mark when it is the gallery
+// caption. Any other mark becomes a short note that names that gallery
+// caption.
 //
 // Display and Word export only. This never rewrites stored originalBody.
 
@@ -310,6 +311,8 @@ const CAPTION_SKIP = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were'])
 function captionTokens(text) {
   const visible = stripEmphasis(String(text ?? ''))
     .toLowerCase()
+    // 5×18m and 5x18m are the same measurement. The multiply sign is not a word break.
+    .replace(/(\d)\s*[×✕✖]\s*(?=\d)/g, '$1x')
     .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015-]/g, ' ')
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -382,6 +385,55 @@ function isFragmentCaption(text) {
   return !/[.!?。！？]/.test(visible)
 }
 
+function stripWrappingQuotes(text) {
+  return String(text || '').replace(/^["“”'「」]+|["“”'「」]+$/g, '').trim()
+}
+
+// The whole line is one "(caption)" pair. A sentence that merely contains
+// parentheses, or two parenthetical asides side by side, is not a caption.
+function unwrapParenthetical(visible) {
+  const text = String(visible || '').trim()
+  if (text.length < 3) return null
+  const open = text[0]
+  const close = text[text.length - 1]
+  if ((open !== '(' && open !== '（') || (close !== ')' && close !== '）')) return null
+  let depth = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === '(' || ch === '（') depth += 1
+    else if (ch === ')' || ch === '）') {
+      depth -= 1
+      if (depth < 0) return null
+      if (depth === 0 && i !== text.length - 1) return null
+    }
+  }
+  if (depth !== 0) return null
+  return text.slice(1, -1).replace(/\s+/g, ' ').trim()
+}
+
+// The caption already written under a Word picture: a parenthetical line,
+// or a short italic label with no sentence punctuation. A finished italic
+// sentence is body prose. Returns the caption wording, without the
+// wrapping parentheses. Empty means this line is not an original caption.
+export function originalCaptionText(raw, { italic = false } = {}) {
+  const source = String(raw ?? '').trim()
+  if (!source || mediaImageMarks(source).length) return ''
+  const visible = stripWrappingQuotes(stripEmphasis(source).replace(/\s+/g, ' ').trim())
+  if (!visible) return ''
+  const unwrapped = unwrapParenthetical(visible)
+  if (unwrapped != null) {
+    if (!unwrapped || unwrapped.length > 200) return ''
+    if (/[:：]\s*$/.test(unwrapped)) return ''
+    if (!/[\p{L}\p{N}]/u.test(unwrapped)) return ''
+    return unwrapped
+  }
+  if (visible.length > 200 || /[:：]\s*$/.test(visible)) return ''
+  const fullyItalic = italic || isItalicCaptionText(source)
+  if (!fullyItalic || !isFragmentCaption(source)) return ''
+  if (!/[\p{L}\p{N}]/u.test(visible)) return ''
+  return visible
+}
+
 function shouldDropWordCaption(captionText, mark, photos) {
   if (!isItalicCaptionText(captionText)) return false
   const photo = photoForMark(mark, photos)
@@ -415,8 +467,48 @@ function leadingImageRun(text) {
   return { marks: leading, rest: text.slice(cursor).trim() }
 }
 
+// Filename (image1.png) → the caption paragraph written under that picture.
+// A photo with no such line is absent, so the importer can still draft one.
+export function originalCaptionsFromMarkdown(markdown) {
+  const blocks = parseOriginalBody(markdown)
+  const captions = new Map()
+  for (let i = 0; i < blocks.length; i += 1) {
+    const text = blockSourceText(blocks[i])
+    if (text == null) continue
+    const marks = mediaImageMarks(text)
+    if (marks.length !== 1) continue
+    const leading = leadingImageRun(text)
+    if (!leading || leading.marks.length !== 1) continue
+    let caption = ''
+    if (leading.rest) {
+      caption = originalCaptionText(leading.rest)
+    } else {
+      const next = blockSourceText(blocks[i + 1])
+      if (next && !mediaImageMarks(next).length) caption = originalCaptionText(next)
+    }
+    if (!caption) continue
+    const file = marks[0].file
+    if (!captions.has(file)) captions.set(file, caption)
+  }
+  return captions
+}
+
 function noteParagraph(mark, photos, lang) {
   return { type: 'paragraph', text: photoNote(mark, photos, lang), photoNote: true }
+}
+
+function galleryCaptionFor(mark, photos) {
+  const photo = photoForMark(mark, photos)
+  return photo ? cleanNoteCaption(photo.caption, mark.file) : ''
+}
+
+// Drop the Word line only when the gallery is already showing that same
+// caption. A different parenthetical stays in the body, so an older report
+// whose gallery caption was drafted does not lose the author's line.
+function dropMatchedOriginalCaption(captionText, mark, photos) {
+  if (!originalCaptionText(captionText)) return false
+  const galleryCaption = galleryCaptionFor(mark, photos)
+  return Boolean(galleryCaption && captionsMatch(captionText, galleryCaption))
 }
 
 function rewriteNestedText(block, photos, lang) {
@@ -484,10 +576,10 @@ function captionParagraph(block) {
 }
 
 // Drop a pandoc image mark together with the Word caption that follows it.
-// A duplicate is an italic caption (the existing caption test) that either
-// matches that photo's gallery caption, or is the unpunctuated label sitting
-// directly under the mark. Anything else keeps the #264 note. Photos stay
-// in the gallery.
+// A duplicate is the original caption (parenthetical line, or italic label)
+// when the gallery already shows that wording, or the unpunctuated italic
+// label sitting directly under the mark. Anything else keeps the #264 note.
+// Photos stay in the gallery.
 function annotateMediaImages(blocks, photos) {
   const gallery = photosForInline(photos)
   const lang = bodyLanguage(blocks)
@@ -506,13 +598,23 @@ function annotateMediaImages(blocks, photos) {
       continue
     }
     const leading = leadingImageRun(text)
-    if (leading && leading.marks.length === 1 && leading.rest && isItalicCaptionText(leading.rest)) {
-      if (shouldDropWordCaption(leading.rest, leading.marks[0], gallery)) continue
-      const kept = { ...block, text: leading.rest }
-      out.push(block.type === 'heading' && block.section ? { type: 'paragraph', text: leading.rest } : kept)
-      continue
+    if (leading && leading.marks.length === 1 && leading.rest) {
+      if (dropMatchedOriginalCaption(leading.rest, leading.marks[0], gallery)) continue
+      if (isItalicCaptionText(leading.rest)) {
+        if (shouldDropWordCaption(leading.rest, leading.marks[0], gallery)) continue
+        const kept = { ...block, text: leading.rest }
+        out.push(block.type === 'heading' && block.section ? { type: 'paragraph', text: leading.rest } : kept)
+        continue
+      }
     }
     const onlyImages = leading && leading.marks.length === marks.length && !leading.rest
+    if (onlyImages && marks.length === 1) {
+      const nextText = blockSourceText(list[i + 1])
+      if (nextText && dropMatchedOriginalCaption(nextText, marks[0], gallery)) {
+        i += 1
+        continue
+      }
+    }
     if (onlyImages && marks.length === 1 && isItalicCaptionBlock(list[i + 1])) {
       if (shouldDropWordCaption(list[i + 1].text, marks[0], gallery)) {
         i += 1
