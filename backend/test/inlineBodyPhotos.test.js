@@ -180,7 +180,7 @@ const wuxiPhotos = [
   { storedName: 'c.png', kind: 'image', name: 'image3.png', caption: 'A spindle housing waiting for inspection.', markdownPath: 'photo-3.jpg' },
 ]
 
-test('pandoc media image marks keep a following italic caption once and note a photo that has none', () => {
+test('pandoc media image marks drop a duplicate italic caption and note a photo that has none', () => {
   const source = WUXI_BODY
   const content = { bodySource: 'original', originalBody: source }
   const md = reportToMarkdown({
@@ -196,15 +196,15 @@ test('pandoc media image marks keep a following italic caption once and note a p
   assert.doesNotMatch(body, /media\/image2\.jpg/)
   assert.doesNotMatch(body, /6\.495833333333334in/)
   assert.doesNotMatch(body, /2\.848886701662292in/)
-  assert.equal((body.match(/Taurus machine installed in a temperature control room/g) || []).length, 1)
-  assert.equal((body.match(/WALDRICH COBURG installation container remaining on site/g) || []).length, 1)
-  assert.match(body, /\*Taurus machine installed in a temperature control room\*/)
-  assert.doesNotMatch(body, /^#{1,6} .*Taurus machine/m)
+  assert.doesNotMatch(body, /Taurus machine installed in a temperature control room/)
+  assert.doesNotMatch(body, /WALDRICH COBURG installation container remaining on site/)
   assert.doesNotMatch(body, /See the photo below: The Taurus machine/)
   assert.doesNotMatch(body, /See the photo below: The WALDRICH COBURG/)
   assert.match(body, /See the photo below: A spindle housing waiting for inspection\./)
+  assert.match(body, /as shown in the photo below/)
   assert.match(body, /Production continued on the next shift/)
   assert.ok(body.indexOf('See the photo below: A spindle housing waiting for inspection.') < body.indexOf('Production continued on the next shift.'))
+  assert.ok(body.indexOf('as shown in the photo below') < body.indexOf('See the photo below: A spindle housing'))
   // Word export keeps pandoc superscript markers so the converter can raise them.
   assert.match(body, /himself\/3\^rd\^ party/)
 
@@ -214,8 +214,11 @@ test('pandoc media image marks keep a following italic caption once and note a p
   assert.match(gallery, /!\[A spindle housing waiting for inspection\.\]\(photo-3\.jpg\)\{width=14cm\}/)
   assert.deepEqual(leftoverPhotos(source, wuxiPhotos).map((photo) => photo.storedName), ['a.png', 'b.jpg', 'c.png'])
 
-  // The stored parse still contains the mark. Only the display/export pass removes it.
-  assert.match(parseOriginalBody(source).map((block) => block.text || '').join('\n'), /media\/image1\.png/)
+  // The stored parse still contains the mark and the italic caption.
+  const stored = parseOriginalBody(source).map((block) => block.text || '').join('\n')
+  assert.match(stored, /media\/image1\.png/)
+  assert.match(stored, /Taurus machine installed in a temperature control room/)
+  assert.match(stored, /remaining on site/)
 })
 
 test('media image variants: quotes, missing attributes, alt text, joined captions, and gallery matching', () => {
@@ -226,7 +229,7 @@ test('media image variants: quotes, missing attributes, alt text, joined caption
   ].join('\n')
   const quoted = renderOriginalBodyMarkdown(singleQuotes, wuxiPhotos).markdown
   assert.doesNotMatch(quoted, /media\/image|\{width=|!\[\]/)
-  assert.equal((quoted.match(/Taurus machine installed in a temperature control room/g) || []).length, 1)
+  assert.doesNotMatch(quoted, /Taurus machine installed in a temperature control room/)
   assert.doesNotMatch(quoted, /See the photo below/)
 
   const joined = renderOriginalBodyMarkdown([
@@ -234,7 +237,8 @@ test('media image variants: quotes, missing attributes, alt text, joined caption
     '*Taurus machine installed in a temperature control room*',
   ].join('\n'), wuxiPhotos).markdown
   assert.doesNotMatch(joined, /media\/image|\{width=/)
-  assert.equal((joined.match(/Taurus machine installed in a temperature control room/g) || []).length, 1)
+  assert.doesNotMatch(joined, /Taurus machine installed in a temperature control room/)
+  assert.doesNotMatch(joined, /See the photo below/)
 
   const bare = renderOriginalBodyMarkdown('![](media/image2.jpg)\n\nAfter the visit.', [wuxiPhotos[1]]).markdown
   assert.match(bare, /See the photo below: The WALDRICH COBURG installation container remains on site\./)
@@ -296,4 +300,54 @@ test('media image variants: quotes, missing attributes, alt text, joined caption
 
   const unrelated = embedInlinePhotos(parseOriginalBody('See ![](photo.jpg) in the annex.'), wuxiPhotos)
   assert.match(unrelated.blocks.map((block) => block.text).join('\n'), /!\[\]\(photo\.jpg\)/)
+})
+
+test('an italic sentence that is not a photo caption stays, and a Word label under the mark does not', () => {
+  const source = [
+    '*Mr. Zhang remains very satisfied with the machine itself.*',
+    '',
+    'He generally handles machine-related issues by himself/3^rd^ party.',
+    '',
+    '![](media/image1.png){width="6.495833333333334in" height="3.934722222222222in"}',
+    '',
+    '*North wall of the assembly hall*',
+    '',
+    'The customer *still wants the earlier quotation* discussed before December.',
+    '',
+    '![](media/image2.jpg){width="3.8in" height="2.848886701662292in"}',
+    '',
+    '*The earlier quotation is still the one the customer wants to discuss.*',
+    '',
+    '![](media/image3.png){width="4.25in" height="2.5in"}',
+    '',
+    '*Next visit:*',
+    '',
+    'December.',
+  ].join('\n')
+  const photos = [
+    { storedName: 'a.png', kind: 'image', name: 'image1.png', caption: 'The Taurus machine is installed in a temperature-controlled room.', markdownPath: 'photo-1.jpg' },
+    { storedName: 'b.jpg', kind: 'image', name: 'image2.jpg', caption: 'The WALDRICH COBURG installation container remains on site.', markdownPath: 'photo-2.jpg' },
+    { storedName: 'c.png', kind: 'image', name: 'image3.png', caption: 'A spindle housing waiting for inspection.', markdownPath: 'photo-3.jpg' },
+  ]
+  const content = { bodySource: 'original', originalBody: source }
+  const md = reportToMarkdown({ title: 'Wuxi visit', content }, { photos })
+  assert.equal(content.originalBody, source)
+
+  const body = md.split('## Report photos')[0]
+  assert.match(body, /\*Mr\. Zhang remains very satisfied with the machine itself\.\*/)
+  assert.match(body, /The customer \*still wants the earlier quotation\* discussed before December\./)
+  assert.match(body, /\*The earlier quotation is still the one the customer wants to discuss\.\*/)
+  assert.match(body, /\*Next visit:\*/)
+  assert.match(body, /December\./)
+  assert.doesNotMatch(body, /North wall of the assembly hall/)
+  assert.doesNotMatch(body, /See the photo below: The Taurus machine/)
+  assert.doesNotMatch(body, /See the photo below: The WALDRICH COBURG/)
+  assert.match(body, /See the photo below: A spindle housing waiting for inspection\./)
+  assert.doesNotMatch(body, /media\/image|\{width=/)
+  assert.match(body, /3\^rd\^/)
+
+  const gallery = md.slice(md.indexOf('## Report photos'))
+  assert.match(gallery, /temperature-controlled room/)
+  assert.match(gallery, /remains on site/)
+  assert.match(gallery, /spindle housing waiting for inspection/)
 })
