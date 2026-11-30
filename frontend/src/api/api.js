@@ -248,6 +248,9 @@ const withUnlock = (token, extra = {}) => ({
 
 export const contractsAPI = {
   unlock: (team, pin) => api.post('/contracts/unlock', { team, pin }),
+  // Exempt accounts only. The body has no PIN; the server checks the account
+  // email and, when it is on the allowlist, returns the same team token.
+  openSession: (team) => api.post('/contracts/unlock', { team }),
   pinStatus: () => api.get('/contracts/pin-status'),
   setPin: (team, pin) => api.put('/contracts/pin', { team, pin }),
   list: (customerId, token) => api.get(`/contracts/customer/${customerId}`, withUnlock(token)),

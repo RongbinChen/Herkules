@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext'
 import { Badge, Button, Card, Input, Select } from './ui'
 import { CONTRACT_DOC_TYPES, DOC_TYPE_ORDER, displayFilename, docTypeMeta, ocrMeta, ocrNeedsBadge } from '../constants/contract'
 import useContractUnlock from '../hooks/useContractUnlock'
+import { contractTeamSwitchNote, isExemptContractSession } from '../utils/contractPinGate'
+import { ContractUnlockPanel } from './ContractUnlockPanel'
 import { invalidateOpenOrders } from '../utils/openOrdersRefresh'
 import ContractUploadModal from './ContractUploadModal'
 import ContractAsk from './ContractAsk'
@@ -24,6 +26,7 @@ export default function ContractsPage() {
   const {
     unlock, team, setTeam, doUnlock, switchTeam, lock, busy, error, setError,
     configured, masterSet, refreshPinStatus, handleAuthError,
+    exempt, retryExempt,
   } = useContractUnlock(user?.team === 'WRC' ? 'WRC' : 'HRC')
 
   const [pin, setPin] = useState('')
@@ -317,44 +320,20 @@ export default function ContractsPage() {
             </div>
           </div>
           <Card className="p-6">
-            <p className="mb-4 text-sm text-slate-500">
-              Contract files are kept per team. Enter that team’s PIN to view or add files.
-            </p>
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              {['WRC', 'HRC'].map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setTeam(k)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
-                    team === k ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {k}
-                </button>
-              ))}
-            </div>
-            {configured && !configured.includes(team) && !(isAdmin && masterSet) && (
-              <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                No PIN has been set for {team} yet.{isAdmin ? ' Set one from a customer’s Contracts card.' : ' Ask an admin to set one.'}
-              </p>
-            )}
-            {error && <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
-            <form onSubmit={submitPin} className="flex gap-2">
-              <Input
-                type="password"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-                placeholder={isAdmin && masterSet ? `${team} PIN or master PIN` : `${team} PIN`}
-                autoComplete="off"
-              />
-              <Button type="submit" size="sm" disabled={!pin.trim() || busy}>{busy ? 'Checking…' : 'Unlock'}</Button>
-            </form>
-            {isAdmin && masterSet && (
-              <p className="mt-2 text-[11px] text-slate-400">
-                Your master PIN opens either team, and switching afterwards will not ask again.
-              </p>
-            )}
+            <ContractUnlockPanel
+              exempt={exempt}
+              team={team}
+              onTeam={exempt === true ? switchTeam : setTeam}
+              busy={busy}
+              error={error}
+              onRetry={retryExempt}
+              configured={configured}
+              isAdmin={isAdmin}
+              masterSet={masterSet}
+              pin={pin}
+              onPin={setPin}
+              onSubmit={submitPin}
+            />
           </Card>
         </div>
       </div>
@@ -383,8 +362,8 @@ export default function ContractsPage() {
         {/* Team switching is an unlock, not a filter: the token covers one team
             and the server will not serve the other. Saying so up front avoids
             people reading these as tabs and wondering why a click asks for a PIN.
-            A master PIN re-unlocks silently, so for an admin holding one these
-            do behave like tabs — one unlock per switch, just not one typed. */}
+            A master PIN re-unlocks silently, and so does an exempt account —
+            one unlock per switch, just not one typed. */}
         <div className="mb-3 flex flex-wrap items-center gap-1.5">
           {['WRC', 'HRC'].map((k) => (
             <button
@@ -399,11 +378,11 @@ export default function ContractsPage() {
             </button>
           ))}
           <span className="ml-1 text-[11px] text-slate-400">
-            {unlock.via === 'master'
-              ? 'Master PIN — switching teams needs no retyping'
-              : 'Switching teams asks for that team’s PIN'}
+            {contractTeamSwitchNote(unlock.via, exempt)}
           </span>
-          <button onClick={lock} className="ml-auto text-xs font-semibold text-slate-400 transition hover:text-slate-600">🔒 Lock</button>
+          {!isExemptContractSession(exempt, unlock.via) && (
+            <button onClick={lock} className="ml-auto text-xs font-semibold text-slate-400 transition hover:text-slate-600">🔒 Lock</button>
+          )}
         </div>
 
         {error && <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
