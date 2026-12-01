@@ -13,6 +13,9 @@
 // Grid cells are reconstructed from the dash runs on the border line, not by
 // splitting the padded text on "|". Wrapped cell fragments are rejoined with
 // the deterministic rules below; no dictionary-based "name repair".
+// A Word table whose rows merge different columns (pandoc moves the "+" marks)
+// is read from the union of those border marks, so a participants header and
+// the names under it stay in one table.
 
 import { stripEmphasis } from './markdownEmphasis.js'
 
@@ -155,6 +158,91 @@ function parseGridTable(lines, start, widths) {
   }
   if (!rows.length) return null
   return { block: { type: 'table', header: null, rows }, end: i }
+}
+
+function pipePositions(line) {
+  const positions = []
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '|') positions.push(i)
+  }
+  return positions
+}
+
+// A grid whose border "+" marks move from row to row. Pandoc does this for a
+// Word table with merged cells: the participants header can be three columns
+// while the names sit in one cell stretched across the table. Column edges
+// are every "+" seen on any border, and each row's cells are the spans
+// between its own "|" marks. Text of a span is kept on the left edge, which
+// is the same shape as an empty padding column in the uniform letterhead.
+function parseSpannedGridTable(lines, start) {
+  const first = String(lines[start] || '').trim()
+  const width = first.length
+  if (!gridBorderWidths(first) || width < 3) return null
+  const chunk = []
+  let end = start
+  while (end < lines.length) {
+    const line = String(lines[end] || '').trim()
+    if (!line || line.length !== width) break
+    if (!gridBorderWidths(line) && !isGridRowLine(line)) break
+    chunk.push(line)
+    end += 1
+  }
+  if (chunk.length < 3 || !gridBorderWidths(chunk[0]) || !gridBorderWidths(chunk[chunk.length - 1])) {
+    return null
+  }
+  const master = []
+  for (const line of chunk) {
+    if (!gridBorderWidths(line)) continue
+    for (let index = 0; index < line.length; index += 1) {
+      if (line[index] === '+' && !master.includes(index)) master.push(index)
+    }
+  }
+  master.sort((a, b) => a - b)
+  if (master.length < 3 || master[0] !== 0 || master[master.length - 1] !== width - 1) return null
+
+  const rows = []
+  let index = 1
+  while (index < chunk.length) {
+    if (gridBorderWidths(chunk[index])) {
+      index += 1
+      continue
+    }
+    const group = []
+    while (index < chunk.length && isGridRowLine(chunk[index])) {
+      group.push(chunk[index])
+      index += 1
+    }
+    if (index >= chunk.length || !gridBorderWidths(chunk[index])) return null
+    index += 1
+    const row = spannedGridRow(group, master)
+    if (!row) return null
+    if (row.some((cell) => cell.trim())) rows.push(row)
+  }
+  if (!rows.length) return null
+  return { block: { type: 'table', header: null, rows }, end }
+}
+
+function spannedGridRow(group, master) {
+  const fragments = Array.from({ length: master.length - 1 }, () => [])
+  for (const line of group) {
+    const pipes = pipePositions(line)
+    if (pipes.length < 2 || pipes[0] !== 0 || pipes[pipes.length - 1] !== line.length - 1) return null
+    if (pipes.some((pos) => !master.includes(pos))) return null
+    for (let pipe = 0; pipe < pipes.length - 1; pipe += 1) {
+      const startCol = master.indexOf(pipes[pipe])
+      const endCol = master.indexOf(pipes[pipe + 1])
+      if (startCol < 0 || endCol <= startCol) return null
+      const raw = line.slice(pipes[pipe] + 1, pipes[pipe + 1])
+      fragments[startCol].push({
+        text: raw.trim(),
+        filled: raw.length > 0 && !/\s$/.test(raw),
+      })
+      for (let col = startCol + 1; col < endCol; col += 1) {
+        fragments[col].push({ text: '', filled: false })
+      }
+    }
+  }
+  return fragments.map((parts) => joinCellFragments(parts))
 }
 
 // A simple-table separator is a line of dashes with two or more runs, e.g.
@@ -487,13 +575,47 @@ function matchesLoose(cell, pattern) {
 
 // A header cell, not a stack of names that happens to mention the word.
 const PARTICIPANT_HEADER = /participants?|参会|与会|出席/i
+const FUNCTION_HEADER = /function|title|role|职务|职能|职位|职责/i
+// Our-side column titles. "Participants" is included so the existing
+// "Participants Herkules" header still matches; the customer column is
+// excluded by the customer-word check at the call site. Waldrich Coburg is
+// still found as a column (it is not the customer) and is not treated as WRC
+// later, because the team check rejects Coburg.
+const OUR_SIDE_HEADER = /participants?|参会|与会|出席|\bwaldrich|\bworkshop|\bwasi\b|\bherkules\b|赫克力斯|\bwrc\b|\bhrc\b/i
+
+function isOurSideHeaderCell(cell) {
+  if (matchesLoose(cell, OUR_SIDE_HEADER)) return true
+  const compact = normalizeLabel(cell).replace(/\s+/g, '').toLowerCase()
+  if (!compact) return false
+  // "ParticipantsWaldrichSiegen" / "ParticipantsWRC": the words were glued,
+  // so a word-boundary test on the spaced label does not see them.
+  return compact.includes('waldrichsiegen')
+    || compact.includes('herkules')
+    || compact.includes('赫克力斯')
+    || /^(?:participants?)?(?:wrc|hrc)$/.test(compact)
+}
+
+function isSideHeaderCell(cell) {
+  return matchesLoose(cell, /customer|客户|买方/i) || isOurSideHeaderCell(cell)
+}
 
 function isParticipantsHeaderRow(row) {
   const parts = (row || []).map((cell) => cellParagraphs(cell))
   // Several paragraphs in one cell are people (the template line
   // "participant customer" is only the first of them), not a new header.
   if (parts.some((paragraphs) => paragraphs.length > 1)) return false
-  return parts.some((paragraphs) => matchesLoose(paragraphs[0] || '', PARTICIPANT_HEADER))
+  const labels = parts.map((paragraphs) => paragraphs[0] || '')
+  if (labels.some((cell) => matchesLoose(cell, PARTICIPANT_HEADER))) return true
+  // "Customer | Function | WaldrichSiegen" has no "Participants" word.
+  // A single "WRC" cell in the to-do table is not a header: two side labels,
+  // or one side plus Function, and every filled cell has to be a short label.
+  const filled = labels.filter((cell) => normalizeLabel(cell))
+  if (!filled.length || filled.some((cell) => normalizeLabel(cell).length > 48 || /[.!?。；;]/.test(cell))) {
+    return false
+  }
+  const sides = filled.filter((cell) => isSideHeaderCell(cell))
+  const functions = filled.filter((cell) => matchesLoose(cell, FUNCTION_HEADER))
+  return sides.length >= 2 || (sides.length >= 1 && functions.length >= 1)
 }
 
 function isEmptyRow(row) {
@@ -533,8 +655,12 @@ function groupLabelFromHeader(cell) {
   const spaced = normalizeLabel(cell)
   const spacedStripped = spaced.replace(PARTY_PREFIX, '').trim()
   if (spacedStripped && spacedStripped !== spaced) return spacedStripped
-  const compactStripped = spaced.replace(/\s+/g, '').replace(PARTY_PREFIX_COMPACT, '')
-  return compactStripped || spaced
+  const compact = spaced.replace(/\s+/g, '')
+  const compactStripped = compact.replace(PARTY_PREFIX_COMPACT, '')
+  // "ParticipantsWaldrichSiegen" (no space after the prefix) still yields
+  // WaldrichSiegen. "Waldrich Siegen" has no prefix, so the space stays.
+  if (compactStripped && compactStripped !== compact) return compactStripped
+  return spaced || compact
 }
 
 function canonicalPartyLabel(text) {
@@ -558,16 +684,104 @@ function peopleInCell(cell, headerCell) {
   return cellParagraphs(cell).filter((part) => !isTemplatePlaceholder(part, headerCell))
 }
 
+const ROLE_TOKEN = /^(?:engineers?|managers?|mgrs?\.?|chiefs?|leaders?|directors?|coordinators?|supervisors?|specialists?|technicians?|operators?|superintendents?|officers?|presidents?|buyers?|purchasers?|foremen|representatives?|heads?|inspectors?|consultants?|advisors?|advisers?)$/i
+const CJK_ROLE_TOKEN = /^(?:[\u4e00-\u9fff]{0,6})?(?:工程师|经理|主任|部长|负责人|总监|主管|采购)$/
+
+function stripEdgePunct(token) {
+  return String(token || '').replace(/^[('“"「]+/, '').replace(/[),.;:：。；”"」]+$/g, '')
+}
+
+function isHonorificToken(token) {
+  return /^(?:mr|mrs|ms|miss|dr|prof|sir)[.．]?$/i.test(token)
+}
+
+function isRoleToken(token) {
+  const text = stripEdgePunct(token)
+  if (!text) return false
+  return ROLE_TOKEN.test(text) || CJK_ROLE_TOKEN.test(text)
+}
+
+function isNameToken(token) {
+  if (!token || isHonorificToken(token) || isRoleToken(token)) return false
+  if (/^[\p{L}][.．]$/u.test(token)) return true
+  if (/^[\u4e00-\u9fff]{1,4}$/.test(token)) return true
+  if (/^\p{Lu}[\p{L}'’.-]*$/u.test(token)) return true
+  return false
+}
+
+// A single capitalized word is a title ("Project") as often as a name, so a
+// person needs an honorific, an initial, a Chinese name, or two name words.
+function looksLikePerson(text) {
+  const tokens = String(text || '').trim().split(/\s+/).filter(Boolean)
+  if (!tokens.length || tokens.length > 5) return false
+  if (isHonorificToken(tokens[0])) {
+    return tokens.length >= 2 && tokens.slice(1).every((token) => isNameToken(token))
+  }
+  if (tokens.length === 2 && /^[\p{L}][.．]$/u.test(tokens[0]) && isNameToken(tokens[1])) return true
+  if (tokens.some((token) => /^[\u4e00-\u9fff]{1,4}$/.test(token) && !isRoleToken(token))
+    && tokens.every((token) => isNameToken(token))) return true
+  return tokens.length >= 2 && tokens.every((token) => isNameToken(token))
+}
+
+// Word sometimes space-aligns Customer, Function, and our side into one cell.
+// Pandoc then collapses those spaces, so the stored line is
+// "Mr. Xu Wei Project engineer Boldoo Bao". The title words are the column
+// boundary: the name before them stays with the customer, the name after them
+// is our side. Nothing is moved when the line has no title to split on.
+function splitGluedParticipantLine(line) {
+  const tokens = collapseProseSpaces(line).split(' ').filter(Boolean)
+  if (tokens.length < 2 || tokens.length > 14) return null
+  const roleAt = tokens.findIndex((token) => isRoleToken(token))
+  if (roleAt < 0) return null
+  let roleStart = roleAt
+  while (roleStart > 0) {
+    const prev = stripEdgePunct(tokens[roleStart - 1])
+    if (isHonorificToken(prev) || /^[\p{L}][.．]$/u.test(tokens[roleStart - 1])) break
+    if (/^[\p{Ll}]/u.test(prev) && roleAt - roleStart < 3) {
+      roleStart -= 1
+      continue
+    }
+    if (/^\p{Lu}/u.test(prev) && roleAt - (roleStart - 1) <= 4) {
+      const before = tokens.slice(0, roleStart - 1)
+      const beforeHasName = before.some((token) => isNameToken(stripEdgePunct(token)))
+      if (beforeHasName) roleStart -= 1
+    }
+    break
+  }
+  let left = tokens.slice(0, roleStart).join(' ')
+  let role = tokens.slice(roleStart, roleAt + 1).join(' ')
+  const right = tokens.slice(roleAt + 1).join(' ')
+  if (left && !looksLikePerson(left)) {
+    const extras = left.split(' ')
+    const last = extras[extras.length - 1]
+    if (/^\p{Lu}/u.test(last) && !isHonorificToken(last)) {
+      role = `${last} ${role}`.trim()
+      left = extras.slice(0, -1).join(' ')
+    }
+  }
+  if (left && !looksLikePerson(left)) return null
+  if (right && !looksLikePerson(right)) return null
+  if (!left && !right) return null
+  if (!role) return null
+  return { left, role, right }
+}
+
+function pushPerson(group, name, role) {
+  if (!group || !name) return
+  group.people.push(role ? `${name} (${role})` : name)
+}
+
 function buildAttendees(header, rows) {
   const cells = header || []
-  let customerCol = cells.findIndex((cell) => matchesLoose(cell, /customer|客户/i))
+  let customerCol = cells.findIndex((cell) => matchesLoose(cell, /customer|客户|买方/i))
   let otherCol = cells.findIndex((cell, index) => (
     index !== customerCol
-    && matchesLoose(cell, /participants?|参会|与会|出席|\bwaldrich|\bworkshop|\bwasi\b|\bherkules\b|赫克力斯/i)
+    && isOurSideHeaderCell(cell)
+    && !matchesLoose(cell, /customer|客户|买方/i)
   ))
-  const functionCol = cells.findIndex((cell) => matchesLoose(cell, /function|title|role|职务|职能|职位|职责/i))
+  const functionCol = cells.findIndex((cell) => matchesLoose(cell, FUNCTION_HEADER))
   const peopleCols = cells
-    .map((cell, index) => (matchesLoose(cell, /participants?|参会|与会|出席|customer|客户/i) ? index : -1))
+    .map((cell, index) => (isSideHeaderCell(cell) ? index : -1))
     .filter((index) => index >= 0)
   if (customerCol < 0 && peopleCols.length) customerCol = peopleCols[0]
   if (otherCol < 0 && peopleCols.length > 1) otherCol = peopleCols.find((index) => index !== customerCol)
@@ -595,10 +809,28 @@ function buildAttendees(header, rows) {
     // The Function column sits between the two sides and, in these
     // templates, belongs to the adjacent customer/left names only.
     // A missing role stays blank; nothing is invented.
+    // When the our-side cell is empty and the customer cell still contains
+    // the other columns' text (merged Word cell, collapsed spaces), split
+    // that line on the title instead of filing our people as customers.
+    const canRecover = otherGroup && otherGroup !== customerGroup && right.length === 0 && left.length > 0
+    const parsed = canRecover ? left.map((line) => splitGluedParticipantLine(line)) : null
+    const useful = parsed && parsed.some((item, index) => item && (item.right || (item.role && !roles[index])))
+    if (useful) {
+      parsed.forEach((item, index) => {
+        const columnRole = roles[index] || ''
+        if (item && (item.right || (item.role && !columnRole))) {
+          pushPerson(customerGroup, item.left, columnRole || item.role || '')
+          if (item.right) otherGroup.people.push(item.right)
+          return
+        }
+        pushPerson(customerGroup, left[index], columnRole)
+      })
+      continue
+    }
     if (customerGroup) {
       left.forEach((name, index) => {
         const role = roles[index] || ''
-        customerGroup.people.push(role ? `${name} (${role})` : name)
+        pushPerson(customerGroup, name, role)
       })
     }
     if (otherGroup && otherGroup !== customerGroup) {
@@ -923,6 +1155,12 @@ export function parseOriginalBody(markdown) {
       if (parsed) {
         blocks.push(withoutLeftoverHeaderRows(parsed.block))
         i = parsed.end
+        continue
+      }
+      const spanned = parseSpannedGridTable(lines, i)
+      if (spanned) {
+        blocks.push(withoutLeftoverHeaderRows(spanned.block))
+        i = spanned.end
         continue
       }
       // Ambiguous grid: skip the scaffolding and keep the row lines as text.
