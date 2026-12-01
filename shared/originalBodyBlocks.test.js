@@ -613,3 +613,141 @@ test('a participants header is not swapped for meta when names sit outside the r
   assert.match(JSON.stringify(visible), /Mr\. Lawrence LIM/)
   assert.ok(blocks.some((block) => block.type === 'attendees' || block.type === 'table'))
 })
+
+const boldooBodyPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/app-jingui-boldoo-original.md')
+
+test('the imported APP Jingui body keeps Boldoo on WaldrichSiegen and the customers on their side', () => {
+  const source = readFileSync(boldooBodyPath, 'utf8')
+  const blocks = parseOriginalBody(source)
+  const meta = blocks.find((block) => block.type === 'meta')
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.ok(meta)
+  assert.ok(attendees)
+  const byKey = Object.fromEntries(meta.fields.map((field) => [field.key, field.value]))
+  assert.equal(byKey.from, 'Boldoo Bao')
+  assert.equal(byKey.dateOfVisit, 'Nov 26th, 2026')
+  assert.match(byKey.company, /APP Guangxi Jingui/)
+  assert.equal(byKey.reason, 'Technical exchange for new grinder project')
+  const customer = attendees.groups.find((group) => /customer/i.test(group.label))
+  const ours = attendees.groups.find((group) => /waldrich/i.test(group.label))
+  assert.equal(ours.label, 'WaldrichSiegen')
+  assert.deepEqual(customer.people, [
+    'Mr. Xu Wei (Project engineer)',
+    'Mr. Zhou Wan Nian (Rollshop equipment mgr.)',
+  ])
+  assert.deepEqual(ours.people, ['Boldoo Bao'])
+  assert.doesNotMatch(JSON.stringify(customer), /Boldoo/)
+  assert.doesNotMatch(JSON.stringify(ours), /Xu Wei|Zhou Wan Nian/)
+  const todo = blocks.find((block) => block.type === 'table')
+  assert.deepEqual(todo.rows[0], ['Keep contact', 'WRC', 'Dec'])
+  assert.equal(blocks.some((block) => block.type === 'heading' && /recovered/i.test(block.text || '')), false)
+  assert.equal(letterheadAuthorName(source), 'Boldoo Bao')
+  const kept = withLetterheadHeaderMeta({ bodySource: 'original', originalBody: source, meta: {} })
+  assert.equal(kept.originalBody, source)
+})
+
+test('a glued WaldrichSiegen cell still splits on the Function title between the two sides', () => {
+  const blocks = parseOriginalBody([
+    '| Participants Customer | Function | Participants WaldrichSiegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Boldoo Bao | | |',
+    '| Mr. Zhou Wan Nian Rollshop equipment mgr. | | |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  const customer = attendees.groups.find((group) => /customer/i.test(group.label))
+  const ours = attendees.groups.find((group) => /waldrich/i.test(group.label))
+  assert.equal(ours.label, 'WaldrichSiegen')
+  assert.deepEqual(customer.people, [
+    'Mr. Xu Wei (Project engineer)',
+    'Mr. Zhou Wan Nian (Rollshop equipment mgr.)',
+  ])
+  assert.deepEqual(ours.people, ['Boldoo Bao'])
+})
+
+test('a glued Herkules or HRC cell puts our side on that column, not the customer', () => {
+  const herkules = parseOriginalBody([
+    '| Participants Customer | Function | Participants Herkules |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer G. Lewis | | |',
+    '| Mr. Zhou Wan Nian Rollshop leader | | |',
+  ].join('\n')).find((block) => block.type === 'attendees')
+  assert.deepEqual(herkules.groups.find((group) => /customer/i.test(group.label)).people, [
+    'Mr. Xu Wei (Project engineer)',
+    'Mr. Zhou Wan Nian (Rollshop leader)',
+  ])
+  assert.deepEqual(herkules.groups.find((group) => /herkules/i.test(group.label)).people, ['G. Lewis'])
+
+  const hrc = parseOriginalBody([
+    '| Customer | Function | Participants HRC |',
+    '| --- | --- | --- |',
+    '| 张伟 设备经理 Stefan Elze | | |',
+  ].join('\n')).find((block) => block.type === 'attendees')
+  assert.deepEqual(hrc.groups.find((group) => /customer/i.test(group.label)).people, ['张伟 (设备经理)'])
+  assert.equal(hrc.groups.find((group) => /hrc/i.test(group.label)).label, 'HRC')
+  assert.deepEqual(hrc.groups.find((group) => /hrc/i.test(group.label)).people, ['Stefan Elze'])
+})
+
+test('company headers without the word Participants still name our side, and a spaced Waldrich Siegen label keeps its space', () => {
+  const blocks = parseOriginalBody([
+    '| Customer | Function | Waldrich Siegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Boldoo Bao | | |',
+  ].join('\n'))
+  const ours = blocks.find((block) => block.type === 'attendees').groups.find((group) => /waldrich/i.test(group.label))
+  assert.equal(ours.label, 'Waldrich Siegen')
+  assert.deepEqual(ours.people, ['Boldoo Bao'])
+
+  const wrc = parseOriginalBody([
+    '| Customer | Function | WRC |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Boldoo Bao | | |',
+  ].join('\n')).find((block) => block.type === 'attendees')
+  assert.equal(wrc.groups.find((group) => group.label === 'WRC').people[0], 'Boldoo Bao')
+
+  const herkules = parseOriginalBody([
+    '| Customer | Function | HERKULES |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Greg Lewis | | |',
+  ].join('\n')).find((block) => block.type === 'attendees')
+  assert.deepEqual(herkules.groups.find((group) => group.label === 'HERKULES').people, ['Greg Lewis'])
+})
+
+test('a well-formed participants table still keeps each side in its own column', () => {
+  const blocks = parseOriginalBody([
+    '| Participants Customer | Function | Participants WaldrichSiegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei | Project engineer | Boldoo Bao |',
+    '| Mr. Zhou Wan Nian | Rollshop equipment mgr. | |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.deepEqual(attendees.groups.find((group) => /customer/i.test(group.label)).people, [
+    'Mr. Xu Wei (Project engineer)',
+    'Mr. Zhou Wan Nian (Rollshop equipment mgr.)',
+  ])
+  assert.deepEqual(attendees.groups.find((group) => /waldrich/i.test(group.label)).people, ['Boldoo Bao'])
+})
+
+test('two customer names with no title stay on the customer side', () => {
+  const blocks = parseOriginalBody([
+    '| Participants Customer | Function | Participants WaldrichSiegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Mr. Zhou Wan Nian | | |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.deepEqual(attendees.groups, [{
+    label: 'Customer',
+    people: ['Mr. Xu Wei Mr. Zhou Wan Nian'],
+  }])
+})
+
+test('a to-do cell that says WRC is not a participants column', () => {
+  const blocks = parseOriginalBody([
+    '| To do: | Responsible | Date |',
+    '| --- | --- | --- |',
+    '| Keep contact | WRC | Dec |',
+  ].join('\n'))
+  assert.equal(blocks.some((block) => block.type === 'attendees'), false)
+  const table = blocks.find((block) => block.type === 'table')
+  assert.match(JSON.stringify(table), /Keep contact/)
+  assert.match(JSON.stringify(table), /WRC/)
+})

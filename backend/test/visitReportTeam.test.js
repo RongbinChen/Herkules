@@ -10,6 +10,11 @@ const jinguiPath = path.join(
   '../../shared/fixtures/guangxi-jingui-original.md',
 );
 const jinguiBody = readFileSync(jinguiPath, 'utf8');
+const boldooPath = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../shared/fixtures/app-jingui-boldoo-original.md',
+);
+const boldooBody = readFileSync(boldooPath, 'utf8');
 
 const users = [
   { id: 5, name: 'Rongbin Chen', team: 'WRC' },
@@ -232,6 +237,93 @@ test('a manual report with no From stays on the saving account', () => {
   const blank = classifyVisitReport({ id: 8, authorId: 4, author: { id: 4, name: 'Pat Other' } }, users);
   assert.equal(blank.team, null);
   assert.equal(blank.personId, 4);
+});
+
+test('report 72 imported body is WRC from the WaldrichSiegen column, and Boldoo is that side', () => {
+  const row = report(boldooBody, { id: 72, authorId: 2 });
+  const before = row.content.originalBody;
+  const classified = classifyVisitReport(row, users);
+  assert.equal(row.content.originalBody, before);
+  assert.equal(row.authorId, 2);
+  assert.equal(classified.team, 'WRC');
+  assert.equal(classified.source, 'participants');
+  // From is Boldoo Bao. The HRC saver is not the chip, and neither is a customer.
+  assert.equal(classified.personId, 7);
+  assert.notEqual(classified.personId, 2);
+  const tableAt = boldooBody.indexOf('+--');
+  assert.ok(tableAt > 0);
+  assert.doesNotMatch(boldooBody.slice(0, tableAt), /herkules|waldrich/i);
+  const shown = withCompanyTeam(row, users);
+  assert.equal(shown.reportTeam, 'WRC');
+  assert.equal(shown.reportPersonId, 7);
+  assert.equal(shown.authorId, 2);
+  assert.equal(shown.content.originalBody, boldooBody);
+  assert.equal(Object.hasOwn(shown, 'canEdit'), false);
+  assert.equal(Object.hasOwn(row, 'reportTeam'), false);
+});
+
+test('a glued WaldrichSiegen column is WRC even when the saver is HRC', () => {
+  const body = [
+    '**Please select type of report**',
+    '',
+    '| To | M. Thoma | From | Boldoo Bao |',
+    '| --- | --- | --- | --- |',
+    '| Company | Example Mill | Date | 26.11.2026 |',
+    '| Participants Customer | Function | Participants WaldrichSiegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Boldoo Bao | | |',
+    '| Mr. Zhou Wan Nian Rollshop equipment mgr. | | |',
+  ].join('\n');
+  const classified = classifyVisitReport(
+    report(body, { id: 72, authorId: 2, meta: { author: 'Boldoo Bao' } }),
+    users,
+  );
+  assert.equal(classified.team, 'WRC');
+  assert.equal(classified.source, 'participants');
+  assert.equal(classified.personId, 7);
+  assert.notEqual(classified.personId, 2);
+});
+
+test('a glued Herkules or HRC column is HRC even when the saver is WRC', () => {
+  const herkules = [
+    '| Participants Customer | Function | Participants Herkules |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer G. Lewis | | |',
+  ].join('\n');
+  const herkulesTeam = classifyVisitReport(report(herkules, { authorId: 5 }), users);
+  assert.equal(herkulesTeam.team, 'HRC');
+  assert.equal(herkulesTeam.source, 'participants');
+  assert.equal(herkulesTeam.personId, 5);
+
+  const hrc = [
+    '| Customer | Function | Participants HRC |',
+    '| --- | --- | --- |',
+    '| Mr. A Project engineer Greg Lewis | | |',
+  ].join('\n');
+  const hrcTeam = classifyVisitReport(report(hrc, { authorId: 5 }), users);
+  assert.equal(hrcTeam.team, 'HRC');
+  assert.equal(hrcTeam.source, 'participants');
+  assert.equal(hrcTeam.personId, 5);
+
+  const caps = [
+    '| Customer | Function | HERKULES |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei Project engineer Greg Lewis | | |',
+  ].join('\n');
+  assert.equal(classifyVisitReport(report(caps, { authorId: 7 }), users).team, 'HRC');
+});
+
+test('a well-formed WaldrichSiegen table with Function in its own column stays WRC', () => {
+  const body = [
+    '| Participants Customer | Function | Participants WaldrichSiegen |',
+    '| --- | --- | --- |',
+    '| Mr. Xu Wei | Project engineer | Boldoo Bao |',
+    '| Mr. Zhou Wan Nian | Rollshop equipment mgr. | |',
+  ].join('\n');
+  const classified = classifyVisitReport(report(body, { authorId: 2, meta: { author: 'Boldoo Bao' } }), users);
+  assert.equal(classified.team, 'WRC');
+  assert.equal(classified.source, 'participants');
+  assert.equal(classified.personId, 7);
 });
 
 test('text recovered from the header can name the letterhead company', () => {
