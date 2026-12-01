@@ -481,3 +481,135 @@ test('a leftover header row is also dropped from pipe and grid tables, but a rea
   assert.match(gridTable.rows[1][0], /Update the quotation/)
   assert.equal(gridTable.rows.some((row) => row.map((cell) => String(cell).trim().toLowerCase()).join('|') === 'to do|responsible|date'), false)
 })
+
+const jinguiLetterheadPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/guangxi-jingui-letterhead.md')
+
+test('Guangxi Jingui stacked participants stay in the attendees block, with reason still in meta', () => {
+  const source = readFileSync(jinguiLetterheadPath, 'utf8')
+  const blocks = parseOriginalBody(source)
+  const meta = blocks.find((block) => block.type === 'meta')
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.ok(meta)
+  assert.ok(attendees)
+  const byKey = Object.fromEntries(meta.fields.map((field) => [field.key, field.value]))
+  assert.equal(byKey.reason, 'Tech. discussion on latest tech. requirements to grinders')
+  assert.match(byKey.company, /APP Guangxi Jingui/)
+  const customer = attendees.groups.find((group) => /customer/i.test(group.label))
+  const herkules = attendees.groups.find((group) => /herkules/i.test(group.label))
+  assert.deepEqual(customer.people, [
+    'Mr. Lawrence LIM (Project Chief)',
+    'Mr. TU Yaning (Rollshop leader)',
+    'Mr. XU Wei (Project coordinator)',
+  ])
+  assert.deepEqual(herkules.people, ['R. Klews', 'G. Lewis'])
+  const listed = JSON.stringify(attendees)
+  assert.doesNotMatch(listed, /participant customer/i)
+  assert.doesNotMatch(listed, /participant herkules/i)
+  assert.doesNotMatch(listed, /\bfunction\b/i)
+  const md = blocksToMarkdown(blocks)
+  for (const name of ['Mr. Lawrence LIM', 'Mr. TU Yaning', 'Mr. XU Wei', 'R. Klews', 'G. Lewis']) {
+    assert.match(md, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  }
+  assert.match(md, /## Attendees/)
+  assert.doesNotMatch(md, /participant customer/i)
+  const kept = withLetterheadHeaderMeta({ bodySource: 'original', originalBody: source, meta: {} })
+  assert.equal(kept.originalBody, source)
+})
+
+test('an empty participants row does not drop the names above or below it', () => {
+  const blocks = parseOriginalBody([
+    '| To | Ada North |',
+    '| --- | --- |',
+    '| Company | Example Plant |',
+    '| Industry | Paper |',
+    '| Participants Customer | Function | Participants Herkules |',
+    '| | | |',
+    '| Mr. Lawrence LIM | Project Chief | R. Klews |',
+    '| | | |',
+    '| Mr. TU Yaning | Rollshop leader | G. Lewis |',
+    '| | | |',
+    '| Reason / Purpose of visit | Tech. discussion on grinders |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  const meta = blocks.find((block) => block.type === 'meta')
+  const customer = attendees.groups.find((group) => /customer/i.test(group.label))
+  const herkules = attendees.groups.find((group) => /herkules/i.test(group.label))
+  assert.deepEqual(customer.people, [
+    'Mr. Lawrence LIM (Project Chief)',
+    'Mr. TU Yaning (Rollshop leader)',
+  ])
+  assert.deepEqual(herkules.people, ['R. Klews', 'G. Lewis'])
+  assert.equal(meta.fields.find((field) => field.key === 'reason').value, 'Tech. discussion on grinders')
+})
+
+test('one participants column lists whoever is present and invents no title', () => {
+  const blocks = parseOriginalBody([
+    '| Participants Customer |',
+    '| --- |',
+    '| |',
+    '| Mr. Lawrence LIM |',
+    '| Mr. XU Wei |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.deepEqual(attendees.groups, [{
+    label: 'Customer',
+    people: ['Mr. Lawrence LIM', 'Mr. XU Wei'],
+  }])
+})
+
+test('a one-sided list shows that side only', () => {
+  const blocks = parseOriginalBody([
+    '| Participants Customer | Function | Participants Herkules |',
+    '| --- | --- | --- |',
+    '| | | |',
+    '| | | R. Klews |',
+    '| | | G. Lewis |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  assert.deepEqual(attendees.groups, [{
+    label: 'Herkules',
+    people: ['R. Klews', 'G. Lewis'],
+  }])
+})
+
+test('loose Chinese and mixed headers keep uneven names and skip a missing title', () => {
+  const blocks = parseOriginalBody([
+    '| 参 会 客户 | 职 务 | Participants   Herkules |',
+    '| --- | --- | --- |',
+    '| | | |',
+    '| 张伟 | 设备经理 | Stefan Elze |',
+    '| 李娜 | | G. Lewis |',
+    '| 王强 | 采购 | |',
+    '| | | |',
+    '| Reason / Purpose of visit | 讨论磨床 | |',
+  ].join('\n'))
+  const attendees = blocks.find((block) => block.type === 'attendees')
+  const meta = blocks.find((block) => block.type === 'meta')
+  const customer = attendees.groups.find((group) => /客户/.test(group.label))
+  const herkules = attendees.groups.find((group) => /herkules/i.test(group.label))
+  assert.deepEqual(customer.people, [
+    '张伟 (设备经理)',
+    '李娜',
+    '王强 (采购)',
+  ])
+  assert.deepEqual(herkules.people, ['Stefan Elze', 'G. Lewis'])
+  assert.equal(meta.fields.find((field) => field.key === 'reason').value, '讨论磨床')
+  assert.doesNotMatch(JSON.stringify(attendees), /职\s*务/)
+})
+
+test('a participants header is not swapped for meta when names sit outside the recognized columns', () => {
+  const blocks = parseOriginalBody([
+    '| To | Ada North |',
+    '| --- | --- |',
+    '| Company | Example Plant |',
+    '| Industry | Paper |',
+    '| Participants | Notes |',
+    '| | Mr. Lawrence LIM |',
+    '| Reason / Purpose of visit | Grinders |',
+  ].join('\n'))
+  const meta = blocks.find((block) => block.type === 'meta')
+  const visible = blocks.find((block) => block.type === 'attendees') || blocks.find((block) => block.type === 'table')
+  assert.equal(meta.fields.find((field) => field.key === 'reason').value, 'Grinders')
+  assert.match(JSON.stringify(visible), /Mr\. Lawrence LIM/)
+  assert.ok(blocks.some((block) => block.type === 'attendees' || block.type === 'table'))
+})
