@@ -2,6 +2,7 @@
 // (typed jottings + text OCR'd from photos) into a structured visit report.
 import { callDeepSeek, extractJson } from './deepseek.js';
 import { isChromeParagraph, letterheadAuthorName } from '../../../shared/originalBodyBlocks.js';
+import { targetsFromOriginalBody } from './visitReportSource.js';
 
 const MODEL_LABEL = 'deepseek-v4-flash';
 
@@ -39,18 +40,12 @@ const SYSTEM = `你是销售拜访报告助手（重型机床/轧辊磨床）。
         "rows": [["单元格", "单元格"]]
       }
     ],
-    "targets": [
-      {
-        "title": "要做的事/时间节点（含负责人，简短一句）",
-        "date": "YYYY-MM-DD 或 null",
-        "note": "原文依据（摘录）"
-      }
-    ]
+    "targets": []
   }
 }
 
 要求：忠于原文，不臆造；找不到的字段填 null。meta 各字段找不到就填 null。原文里若有结构化表格（生产计划、产量目标、待办清单等）就整理进 tables 数组，每张表给 columns + rows；没有表格则 tables 填 []。
-targets：提取报告中所有带明确时间节点的行动/承诺/截止（如"6月30日前提交方案"、"预计10月发标"、"下周安排会议"）。date 规则：能确定到具体某天就用那天；只确定到月份就用该月最后一天；年份结合拜访日期推断；完全说不准（如"下半年"、"尽快"）就填 null。没有则 targets 填 []。
+targets：始终填 []。待办和日历提醒不由你提取；系统只读取原文里明确的 To do / 行动 / 待办清单。不要把客户工期、投产、交货、设备状态或正文里的其他日期写进 targets。
 attendees 特别注意：必须保留"哪边的人"这个分组，页面按它分两栏显示。参会人常写在一张多列表格里，一边一列（如"Participants Customer"和"Participants WaldrichSiegen"），中间还有一列"Function / 职务"。那列职务只属于它紧挨着的那一边——**给那一边的人写上括号职务，另一边不要写**，哪怕在同一行。某个人原文里没有职务就只写名字。宁可少写一个头衔，也不要给人安一个他没有的职位。
 
 本来就是清单的字段（attendees / equipment / nextSteps / risks / competitors），每条单独一行，行首用 "- "。它们在页面上会渲染成列表；挤成一段就只能当一堵墙显示。有先后顺序的（nextSteps）改用 "1. " "2. " 编号。不是清单的（needs、budgetTimeline 这类叙述）保持整段，不要硬凑成条目。
@@ -350,24 +345,13 @@ export async function titleVisitReport(text, { customerName = '', visitDate = ''
   return alignGeneratedTitleDate(sanitizeGeneratedTitle(reply), day);
 }
 
-const TARGET_SYSTEM = `你只从拜访报告原文中提取“带明确时间节点的行动/承诺/截止”。不要改写正文，不要翻译，不要总结，不要软化或加强原文的判断（is with problem 必须保持为有问题，不要改成 suspected）。
-只输出 JSON，不要 markdown：
-{"targets":[{"title":"短句，保留原文语言和措辞","date":"YYYY-MM-DD 或 null","note":"原文摘录，必须能在原文中对上"}]}
-date 规则：能确定到具体某天就用那天；只确定到月份就用该月最后一天；年份结合拜访日期推断；完全说不准（如下半年、尽快）就填 null。
-没有则 targets 为 []。最多 10 条。`;
-
 export const SUMMARY_MODEL = 'deepseek-v4-flash';
 
-// Targets only. The caller keeps the source text as the body. Throws DeepSeekError.
-export async function extractVisitTargets(text, { visitDate = '' } = {}) {
-  const clean = String(text || '').trim();
-  if (!clean) return [];
-  const when = visitDate ? `拜访日期：${visitDate}\n\n` : '';
-  const reply = await callDeepSeek(
-    [{ role: 'system', content: TARGET_SYSTEM }, { role: 'user', content: `${when}原文：\n${clean}` }],
-    800,
-  );
-  return targetsFromReply(reply);
+// Targets only. The caller keeps the source text as the body. Reminders come
+// from an explicit to-do / action list in that text. Narrative dates are not
+// sent to a model, so a customer milestone cannot be invented into a target.
+export async function extractVisitTargets(text) {
+  return targetsFromOriginalBody(text);
 }
 
 export function targetsFromReply(reply) {
@@ -412,17 +396,10 @@ export async function structureVisitReport(rawNotes, { customerName = '', projec
         }))
         .filter((t) => t.columns.length > 0 && t.rows.length > 0)
     : [];
-  // Action items with a concrete date become calendar reminders on save.
-  const targets = Array.isArray(c.targets)
-    ? c.targets
-        .map((tg) => ({
-          title: pick(tg?.title),
-          date: /^\d{4}-\d{2}-\d{2}$/.test(String(tg?.date || '')) ? tg.date : null,
-          note: pick(tg?.note),
-        }))
-        .filter((tg) => tg.title)
-        .slice(0, 10)
-    : [];
+  // The model is told to leave targets empty. Our next actions are read from
+  // an explicit to-do / action list in the notes. A dated sentence that is
+  // not on that list does not become a reminder.
+  const targets = targetsFromOriginalBody(rawNotes);
   return {
     title: pick(parsed.title) || (customerName ? `${customerName} 拜访报告` : '拜访报告'),
     summary: sanitizeGeneratedSummary(pick(parsed.summary), {
