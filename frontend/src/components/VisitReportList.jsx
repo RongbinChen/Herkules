@@ -9,6 +9,7 @@ import CustomerGroupHeader from './visit-report/CustomerGroupHeader'
 import { showDeleteVisitReport } from '../utils/visitReportAccess'
 import { groupVisitReportsByCustomer } from '../utils/visitReportGroups'
 import { filterVisitReportsByKeyword } from '../utils/visitReportSearch'
+import { filterVisitReportsForTab } from '../utils/visitReportListFilter'
 import { displayTitle } from '../../../shared/markdownEmphasis.js'
 import { useVRLang, STRINGS } from '../i18n/visitReports'
 
@@ -89,14 +90,15 @@ export default function VisitReportList() {
     () => users.filter((u) => u.team === team),
     [users, team],
   )
-  const teamMemberIds = useMemo(() => new Set(teamMembers.map((u) => u.id)), [teamMembers])
 
+  // Company tab from the letterhead or our-side participants. authorId.team
+  // is only the fallback, so a report saved by the other company does not
+  // stay on that company's tab. The person chip is the written From when
+  // that person is a user of this team.
   const visibleReports = useMemo(() => {
-    const byTeam = team === 'ALL'
-      ? reports
-      : reports.filter((r) => teamMemberIds.has(r.authorId) && (!personId || r.authorId === personId))
+    const byTeam = filterVisitReportsForTab(reports, { team, personId, users })
     return filterVisitReportsByKeyword(byTeam, debouncedQuery)
-  }, [reports, team, teamMemberIds, personId, debouncedQuery])
+  }, [reports, team, users, personId, debouncedQuery])
 
   // Group the already-filtered list, so All / WRC / HRC and the person
   // sub-filter change which sections appear. Group order (newest visit in

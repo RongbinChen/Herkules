@@ -58,6 +58,7 @@ import {
 } from '../services/visitReportAccess.js';
 import { planReportCredit, resolveAuthorIdFromUsers, withWrittenAuthor } from '../services/visitReportAuthor.js';
 import { withLetterheadHeaderMeta } from '../../../shared/originalBodyBlocks.js';
+import { withCompanyTeam } from '../../../shared/visitReportTeam.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -137,17 +138,24 @@ router.get('/', async (req, res) => {
     if (customerId) where.customerId = parseInt(customerId);
     if (threadKey) where.threadKey = threadKey;
     if (mine === 'true') where.authorId = req.user.userId;
-    const reports = await prisma.visitReport.findMany({
-      where,
-      orderBy: { visitDate: 'desc' },
-      include: {
-        customer: { select: { id: true, name: true } },
-        author: { select: { id: true, name: true } },
-      },
-    });
-    // Read visibility stays "every logged-in user". canDelete is the only
-    // addition: the uploader or an admin, same rule the DELETE route enforces.
-    res.json(reports.map((report) => withCanDelete(withWrittenAuthor(report), req.user)));
+    const [reports, users] = await Promise.all([
+      prisma.visitReport.findMany({
+        where,
+        orderBy: { visitDate: 'desc' },
+        include: {
+          customer: { select: { id: true, name: true } },
+          author: { select: { id: true, name: true } },
+        },
+      }),
+      prisma.user.findMany({ select: { id: true, name: true, team: true } }),
+    ]);
+    // Read visibility stays "every logged-in user". canDelete is unchanged.
+    // reportTeam / reportPersonId are computed for the WRC / HRC tabs and are
+    // not stored: authorId, originalBody, reminders, and canEdit stay as they are.
+    res.json(reports.map((report) => withCompanyTeam(
+      withCanDelete(withWrittenAuthor(report), req.user),
+      users,
+    )));
   } catch (error) {
     console.error('Error listing visit reports:', error);
     res.status(500).json({ error: 'Failed to list visit reports' });

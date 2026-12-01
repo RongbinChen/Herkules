@@ -15,6 +15,7 @@ import {
   applyOriginalCaptions,
   assembleFromDocx,
   assembleOriginalBody,
+  piecesFromWordXml,
   assertPreservedContent,
   enrichPreservedPhotos,
   isPreservedBody,
@@ -473,6 +474,28 @@ test('unambiguous Date of Visit formats fill the visit date, and ambiguous ones 
     originalBody: bareDotted,
     visitDateUnrecognized: true,
   }).content.originalBody, bareDotted);
+});
+
+test('a header logo that is only a drawing is not copied into originalBody', () => {
+  // The Guangxi Jingui Word header is a JPEG (descr Herkules_Logo_RGB_2012_RZ-55)
+  // and has no w:t text. Import reads paragraph text only, and does not
+  // transcribe a drawing, so the logo word never reaches originalBody.
+  const header = `<?xml version="1.0" encoding="UTF-8"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p><w:r><w:drawing><wp:inline>
+    <wp:docPr id="2" name="Grafik 2" descr="Herkules_Logo_RGB_2012_RZ-55"/>
+  </wp:inline></w:drawing></w:r></w:p>
+</w:hdr>`;
+  assert.deepEqual(piecesFromWordXml(header), []);
+  const packed = assembleOriginalBody({
+    markdown: '**Visit Report**\n\nThe visit covered the grinders.',
+    headerXmls: [header],
+  });
+  assert.equal(packed.originalBody.includes('Herkules'), false);
+  assert.equal(packed.originalBody.includes('Herkules_Logo'), false);
+  assert.equal(packed.originalBody.includes('Text recovered from the header'), false);
+  assert.equal(packed.warnings.some((warning) => warning.code === 'header'), false);
+  assert.equal(packed.originalBody.startsWith('**Visit Report**'), true);
 });
 
 test('the Guangxi Jingui stored original yields visit date 2026-11-04', () => {
