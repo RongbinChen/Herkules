@@ -29,6 +29,7 @@ import {
   titleFromSource,
 } from '../src/services/visitReportSource.js';
 import { retainSavableAttachments, storedNamesOwnedByOthers } from '../src/services/visitReportPhotos.js';
+import { letterheadMetaFields } from '../../shared/originalBodyBlocks.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -279,7 +280,9 @@ test('a source date and company are read only when the line is unambiguous', () 
   assert.equal(meta.customerName, 'Northline Works');
   assert.equal(parseSourceDate('07/14/2026'), null);
   assert.equal(sourceMeta('Date of Visit: 07/14/2026').visitDate, null);
+  assert.equal(sourceMeta('Date of Visit: 07/14/2026').visitDateUnrecognized, true);
   assert.equal(sourceMeta('No header here').visitDate, null);
+  assert.equal(sourceMeta('No header here').visitDateUnrecognized, false);
   assert.equal(sourceMeta('No header here').customerName, null);
 });
 
@@ -305,6 +308,7 @@ test('a bare letterhead Date is not used as the visit date', () => {
   ].join('\n');
   const meta = sourceMeta(onlyLetterDate);
   assert.equal(meta.visitDate, null);
+  assert.equal(meta.visitDateUnrecognized, false);
   assert.equal(meta.customerName, 'Example Plant');
 });
 
@@ -317,7 +321,155 @@ test('ordinal and abbreviated Date of Visit values parse, slash dates still do n
   assert.equal(parseSourceDate('Sept. 3rd, 2026'), '2026-09-03');
   assert.equal(parseSourceDate('1st May 2026'), '2026-05-01');
   assert.equal(parseSourceDate('August 18, 2022'), '2022-08-18');
+  assert.equal(parseSourceDate('August. 19, 2022'), '2022-08-19');
   assert.equal(parseSourceDate('07/14/2026'), null);
+});
+
+function twoUpLetterhead(visitValue, writingValue = '2026.12.01') {
+  return [
+    `| Company | Example Plant |  | Date | ${writingValue} |`,
+    '| --- | --- | --- | --- | --- |',
+    `| Date of Visit | ${visitValue} |  | Quotation No. | 22-3191 |`,
+  ].join('\n');
+}
+
+test('unambiguous Date of Visit formats fill the visit date, and ambiguous ones do not', () => {
+  const accepted = [
+    ['2026.11.04', '2026-11-04'],
+    ['2026.11.4', '2026-11-04'],
+    ['2026-11-04', '2026-11-04'],
+    ['2026-11-4', '2026-11-04'],
+    ['2026/11/04', '2026-11-04'],
+    ['2026/11/4', '2026-11-04'],
+    ['2026.11-04', '2026-11-04'],
+    ['2026-11.4', '2026-11-04'],
+    ['2026 / 11 / 04', '2026-11-04'],
+    ['2026年11月4日', '2026-11-04'],
+    ['2026年11月04日', '2026-11-04'],
+    ['2026 年 11 月 4 日', '2026-11-04'],
+    ['Nov. 4, 2026', '2026-11-04'],
+    ['Nov 4th 2026', '2026-11-04'],
+    ['November. 4, 2026', '2026-11-04'],
+    ['4 November 2026', '2026-11-04'],
+    ['4th of November, 2026', '2026-11-04'],
+    ['  **2026.11.04**  ', '2026-11-04'],
+    ['*Nov. 4, 2026*', '2026-11-04'],
+    ['[2026.11.04]{.underline}', '2026-11-04'],
+    ['2024.02.29', '2024-02-29'],
+    ['14.11.2026', '2026-11-14'],
+    ['11.14.2026', '2026-11-14'],
+    ['4.13.2026', '2026-04-13'],
+    ['31.01.2026', '2026-01-31'],
+    ['2026–11–04', '2026-11-04'],
+  ];
+  for (const [raw, iso] of accepted) {
+    assert.equal(parseSourceDate(raw), iso, raw);
+    const meta = sourceMeta(twoUpLetterhead(raw));
+    assert.equal(meta.visitDate, iso, raw);
+    assert.equal(meta.visitDateUnrecognized, false, raw);
+    assert.notEqual(meta.visitDate, '2026-12-01', raw);
+  }
+
+  for (const raw of [
+    '07/14/2026',
+    '14/07/2026',
+    '07.11.2026',
+    '11.07.2026',
+    '04.11.2026',
+    '4.11.2026',
+    '20260716',
+    '20261104',
+    '2026年11月',
+    '2026年11月日',
+    '2026.02.29',
+    '2026.13.01',
+    '2026.11.31',
+  ]) {
+    assert.equal(parseSourceDate(raw), null, raw);
+  }
+
+  const slash = sourceMeta(twoUpLetterhead('07/14/2026', '2026.11.04'));
+  assert.equal(slash.visitDate, null);
+  assert.equal(slash.visitDateUnrecognized, true);
+  assert.equal(slash.customerName, 'Example Plant');
+
+  const ambiguous = sourceMeta('Date of Visit: 07.11.2026\nCompany: Example Plant');
+  assert.equal(ambiguous.visitDate, null);
+  assert.equal(ambiguous.visitDateUnrecognized, true);
+
+  assert.equal(sourceMeta('拜访日期：2026年11月4日').visitDate, '2026-11-04');
+  assert.equal(sourceMeta('visit date: 2026.11.4').visitDate, '2026-11-04');
+  assert.equal(sourceMeta('日期：2026年11月04日').visitDate, '2026-11-04');
+  const monthOnly = sourceMeta('Date of Visit: 2026年11月日');
+  assert.equal(monthOnly.visitDate, null);
+  assert.equal(monthOnly.visitDateUnrecognized, true);
+
+  const blank = sourceMeta([
+    '| Company | Example Plant |  | Date | 2026.11.04 |',
+    '| --- | --- | --- | --- | --- |',
+    '| Date of Visit |  |  | Quotation No. |  |',
+  ].join('\n'));
+  assert.equal(blank.visitDate, null);
+  assert.equal(blank.visitDateUnrecognized, false);
+
+  const bareDotted = [
+    '| Date | 2026.11.04 |',
+    '| --- | --- |',
+    '| Company | Example Plant |',
+  ].join('\n');
+  const bare = sourceMeta(bareDotted);
+  assert.equal(bare.visitDate, null);
+  assert.equal(bare.visitDateUnrecognized, false);
+  assert.equal(bare.customerName, 'Example Plant');
+
+  const wrapped = [
+    '+---------+----------+---+------+------------------+',
+    '| Company | Example  |   | Date | 2026.11.05       |',
+    '|         | Plant    |   |      |                  |',
+    '+---------+----------+---+------+------------------+',
+    '| Date of | 2026.    |   |      |                  |',
+    '| Visit   | 11.04    |   |      |                  |',
+    '+---------+----------+---+------+------------------+',
+  ].join('\n');
+  const wrappedMeta = sourceMeta(wrapped);
+  assert.equal(wrappedMeta.visitDate, '2026-11-04');
+  assert.equal(wrappedMeta.visitDateUnrecognized, false);
+  assert.notEqual(wrappedMeta.visitDate, '2026-11-05');
+  assert.equal(wrappedMeta.customerName, 'Example Plant');
+
+  assert.equal(preservedDraft({
+    originalBody: bareDotted,
+    visitDate: null,
+    visitDateUnrecognized: true,
+  }).visitDateUnrecognized, true);
+  assert.equal(preservedDraft({
+    originalBody: bareDotted,
+    visitDate: '2026-11-04',
+    visitDateUnrecognized: true,
+  }).visitDateUnrecognized, false);
+  assert.equal(preservedDraft({
+    originalBody: bareDotted,
+    visitDateUnrecognized: true,
+  }).content.originalBody, bareDotted);
+});
+
+test('the Guangxi Jingui stored original yields visit date 2026-11-04', () => {
+  const fixturePath = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../shared/fixtures/guangxi-jingui-original.md',
+  );
+  const before = readFileSync(fixturePath, 'utf8');
+  const fields = letterheadMetaFields(before);
+  assert.equal(fields.find((field) => field.key === 'dateOfVisit')?.value, '2026.11.04');
+  assert.equal(fields.find((field) => field.key === 'letterDate')?.value, '2026.11.04');
+  const meta = sourceMeta(before);
+  assert.equal(meta.visitDate, '2026-11-04');
+  assert.equal(meta.visitDateUnrecognized, false);
+  assert.equal(meta.customerName, 'APP Guangxi Jingui Pulp & Paper Co., Ltd.');
+  assert.notEqual(meta.visitDate, '2026-11-27');
+  assert.match(before, /\| Date of Visit\s+\|\s+2026\.11\.04/);
+  assert.match(before, /\|\s+Date\s+\|\s+2026\.11\.04/);
+  assert.equal(readFileSync(fixturePath, 'utf8'), before);
 });
 
 // The reported import: letterhead Date of Visit is blank, the writing-date
@@ -370,7 +522,9 @@ test('a generated title drops today when the body has no recognizable visit date
   // Writing-date cell, blank Date of Visit, and a filename token. None of
   // those is a visit date, and the prose does not date the visit either.
   assert.equal(sourceMeta(body).visitDate, null);
+  assert.equal(sourceMeta(body).visitDateUnrecognized, false);
   assert.equal(sourceMeta('VR 20260716 Jiangsu Xihua\n\nNo date was written.').visitDate, null);
+  assert.equal(parseSourceDate('20260716'), null);
   assert.equal(sourceMeta('Boldoo Bao conducted a general visit on 07/16/2026.').visitDate, null);
   const title = alignGeneratedTitleDate(
     'Jiangsu Xihua new milling machine enquiry exchange (2026-11-27)',
@@ -624,6 +778,7 @@ test('another report cannot claim this report\'s original Word file', async () =
   assert.match(importer, /enrichPreservedPhotos\(captionedFresh/);
   assert.match(importer, /sourceMeta\(packed\.originalBody\)/);
   assert.match(importer, /visitDate: recognizedVisitDate/);
+  assert.match(importer, /visitDateUnrecognized: meta\.visitDateUnrecognized/);
   assert.doesNotMatch(importer, /meta\.visitDate\s*\|\|\s*visitDate/);
 });
 

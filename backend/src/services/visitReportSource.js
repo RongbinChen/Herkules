@@ -203,27 +203,52 @@ function isoDate(year, month, day) {
   return `${year}-${pad(month)}-${pad(day)}`;
 }
 
-// Only unambiguous dates. A slash date such as 07/14/2026 is left unset
-// rather than guessed, and nothing here invents "today". Ordinals
-// (14th, 2nd) and English month abbreviations (Nov., Sept.) are accepted
-// so a Date of Visit like "Nov. 14th, 2026" can fill the form. A bare
-// letterhead Date / DATE is still not used as the visit date. A compact
-// filename token such as 20260716 is not a date.
+// A Date of Visit cell may carry markdown emphasis or a trailing period.
+// Dots that separate a year-first date must survive; they are not noise.
+function normalizeDateSource(raw) {
+  return normalizeSpace(stripEmphasis(raw))
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[．]/g, '.')
+    .replace(/[／]/g, '/')
+    .replace(/[－–—−]/g, '-')
+    .replace(/[，]/g, ',')
+    .replace(/[.,]+$/g, '');
+}
+
+// Only unambiguous dates. Year-first numbers may use dots, dashes, or
+// slashes, including mixed separators (`2026.11.04`, `2026-11-4`,
+// `2026/11/04`, `2026.11-04`). A Chinese date is accepted only when the
+// day is written (`2026年11月4日`); `2026年11月` and `2026年11月日` are not
+// dates. English month names and abbreviations may include a dot, an
+// ordinal, a comma, or "of". A year-last dotted date is accepted only when
+// one side is greater than 12 (`14.11.2026` is 14 November; `11.14.2026`
+// is 14 November). Both sides at 12 or under (`04.11.2026`, `07.11.2026`)
+// stay unset. A slash date that is not year-first (`07/14/2026`,
+// `14/07/2026`) stays unset. Nothing here invents "today". A compact
+// filename token such as 20260716 is not a date. A bare letterhead Date
+// is not passed here.
 export function parseSourceDate(raw) {
-  const text = normalizeSpace(raw)
-    .replace(/[,.]/g, '')
-    .replace(/\b(\d{1,2})(?:st|nd|rd|th)\b/gi, '$1');
-  let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const text = normalizeDateSource(raw);
+  if (!text) return null;
+  let match = text.match(/^(\d{4})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{1,2})$/);
   if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
-  match = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  match = text.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日$/);
   if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
-  match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  match = text.match(/^(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+([A-Za-z]+)\.?,?\s*(\d{4})$/i);
   if (match && monthNumber(match[2])) {
     return isoDate(Number(match[3]), monthNumber(match[2]), Number(match[1]));
   }
-  match = text.match(/^([A-Za-z]+)\s+(\d{1,2})\s+(\d{4})$/);
+  match = text.match(/^([A-Za-z]+)\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})$/i);
   if (match && monthNumber(match[1])) {
     return isoDate(Number(match[3]), monthNumber(match[1]), Number(match[2]));
+  }
+  match = text.match(/^(\d{1,2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{4})$/);
+  if (match) {
+    const left = Number(match[1]);
+    const right = Number(match[2]);
+    const year = Number(match[3]);
+    if (left > 12 && right >= 1 && right <= 12) return isoDate(year, right, left);
+    if (right > 12 && left >= 1 && left <= 12) return isoDate(year, left, right);
   }
   return null;
 }
@@ -418,15 +443,19 @@ function metaFromLetterhead(text) {
 // 拜访日期 / 日期) over a bare letterhead Date, which is the writing date
 // on these templates. A narrative date is used only when that field is
 // missing or not a real calendar day. Today and filename tokens are not
-// consulted.
+// consulted. visitDateUnrecognized is true only when a Date of Visit value
+// was present and still produced no visit date. A blank or absent field
+// is not "unrecognized".
 export function sourceMeta(text) {
   const fromLines = metaFromHeaderLines(text);
   const fromLetterhead = metaFromLetterhead(text);
   const labeled = parseSourceDate(fromLines.visitDateRaw)
     || parseSourceDate(fromLetterhead.visitDateRaw);
   const visitDate = labeled || narrativeVisitDate(text);
+  const labeledValue = normalizeSpace(fromLines.visitDateRaw) || normalizeSpace(fromLetterhead.visitDateRaw);
+  const visitDateUnrecognized = Boolean(labeledValue) && !labeled && !visitDate;
   const customerName = fromLines.customerName || fromLetterhead.customerName;
-  return { visitDate, customerName };
+  return { visitDate, customerName, visitDateUnrecognized };
 }
 
 export function preservedDraft({
@@ -438,16 +467,19 @@ export function preservedDraft({
   targetsError = null,
   title = null,
   visitDate = null,
+  visitDateUnrecognized = false,
   customerName = null,
 }) {
   const targetsOk = !targetsError;
+  const recognizedVisitDate = visitDate || null;
   return {
     preserved: true,
     title: title || null,
     summary: summary || null,
     summaryError: summaryError || null,
     targetsError: targetsError || null,
-    visitDate: visitDate || null,
+    visitDate: recognizedVisitDate,
+    visitDateUnrecognized: Boolean(visitDateUnrecognized) && !recognizedVisitDate,
     customerName: customerName || null,
     aiModel: null,
     content: preservedContent({

@@ -407,7 +407,9 @@ async function respondPreservedImport(req, res, { doc, files, customerId, visitD
   // field to today. That value is not a date from the document. The title
   // and the suggested Visit Date use only what sourceMeta recognized
   // (letterhead Date of Visit, or one visit date in the prose). Today and
-  // the filename are not substitutes.
+  // the filename are not substitutes. visitDateUnrecognized is true only
+  // when a Date of Visit value was present and still produced no date, so
+  // a blank field is not reported as unrecognized.
   const recognizedVisitDate = meta.visitDate || '';
   let title = titleFromSource(packed.originalBody);
   // Template leftovers are treated as unset. Ask the model for a title
@@ -432,6 +434,7 @@ async function respondPreservedImport(req, res, { doc, files, customerId, visitD
     targetsError,
     title,
     visitDate: recognizedVisitDate || null,
+    visitDateUnrecognized: meta.visitDateUnrecognized,
     customerName: meta.customerName,
   });
   let customerMatch = null;
