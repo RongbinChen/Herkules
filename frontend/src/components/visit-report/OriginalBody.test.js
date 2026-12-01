@@ -343,6 +343,26 @@ test('letterhead chrome is hidden and participants become aligned attendee chips
   assert.doesNotMatch(html, /Parti cipants/)
 })
 
+test('stacked in-cell participants from a Word letterhead render as attendee chips', async () => {
+  const { default: OriginalBody } = await loadJsxModule(path.join(here, 'OriginalBody.jsx'))
+  const markdown = readFileSync(path.join(here, '../../../../shared/fixtures/guangxi-jingui-letterhead.md'), 'utf8')
+  const html = renderToStaticMarkup(createElement(OriginalBody, { markdown, lang: 'en' }))
+  assert.match(html, /data-report-meta/)
+  assert.match(html, /data-attendees/)
+  assert.match(html, /Tech\. discussion on latest tech\. requirements to grinders/)
+  for (const name of [
+    'Mr. Lawrence LIM (Project Chief)',
+    'Mr. TU Yaning (Rollshop leader)',
+    'Mr. XU Wei (Project coordinator)',
+    'R. Klews',
+    'G. Lewis',
+  ]) {
+    assert.match(html, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  }
+  assert.doesNotMatch(html, /participant customer/i)
+  assert.doesNotMatch(html, /participant Herkules/i)
+})
+
 test('pandoc media image marks drop duplicate captions, and an unmarked photo is noted', async () => {
   const { default: OriginalBody } = await loadJsxModule(path.join(here, 'OriginalBody.jsx'))
   const { default: VisitReportModal } = await loadJsxModule(path.join(here, '../VisitReportModal.jsx'))

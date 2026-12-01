@@ -1,6 +1,7 @@
 // Render a stored visit report into Markdown, which pandoc converts to .docx.
 // Keeping this separate from the route makes the layout easy to tweak.
 import { isPreservedBody } from './visitReportSource.js';
+import { authorNameFromContent } from './visitReportAuthor.js';
 import { photoToMarkdown, renderOriginalBodyMarkdown } from '../../../shared/inlineBodyPhotos.js';
 import { displayTitle } from '../../../shared/markdownEmphasis.js';
 
@@ -41,7 +42,7 @@ export function reportToMarkdown(report, options = {}) {
   const headerRows = [
     ['Date of Visit', fmtDate(report.visitDate)],
     ['Customer', report.customer?.name || ''],
-    ['Author', report.author?.name || ''],
+    ['Author', authorNameFromContent(c) || report.author?.name || ''],
     ...META_ROWS.map(([k, label]) => [label, meta[k] || '']).filter(([, v]) => v),
   ].filter(([, v]) => v);
   if (headerRows.length) {

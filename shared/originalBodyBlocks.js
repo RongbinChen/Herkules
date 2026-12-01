@@ -470,9 +470,30 @@ function matchField(label) {
   return null
 }
 
+function cellParagraphs(cell) {
+  return String(cell ?? '')
+    .split(/\n+/)
+    .map((part) => collapseProseSpaces(part))
+    .filter(Boolean)
+}
+
+function matchesLoose(cell, pattern) {
+  const spaced = normalizeLabel(cell)
+  if (!spaced) return false
+  if (pattern.test(spaced)) return true
+  const compact = spaced.replace(/\s+/g, '')
+  return compact !== spaced && pattern.test(compact)
+}
+
+// A header cell, not a stack of names that happens to mention the word.
+const PARTICIPANT_HEADER = /participants?|参会|与会|出席/i
+
 function isParticipantsHeaderRow(row) {
-  const labels = (row || []).map((cell) => normalizeLabel(cell))
-  return labels.some((cell) => /participants?/i.test(cell))
+  const parts = (row || []).map((cell) => cellParagraphs(cell))
+  // Several paragraphs in one cell are people (the template line
+  // "participant customer" is only the first of them), not a new header.
+  if (parts.some((paragraphs) => paragraphs.length > 1)) return false
+  return parts.some((paragraphs) => matchesLoose(paragraphs[0] || '', PARTICIPANT_HEADER))
 }
 
 function isEmptyRow(row) {
@@ -505,25 +526,48 @@ function extractFieldsFromRow(row, fields) {
   return found
 }
 
+const PARTY_PREFIX = /^(?:participants?|参会人员|参会|与会人员|与会|出席人员|出席)\s*/i
+const PARTY_PREFIX_COMPACT = /^(?:participants?|参会人员|参会|与会人员|与会|出席人员|出席)/i
+
 function groupLabelFromHeader(cell) {
-  const t = normalizeLabel(cell).replace(/^(participants?)\s+/i, '').trim()
-  return t || normalizeLabel(cell)
+  const spaced = normalizeLabel(cell)
+  const spacedStripped = spaced.replace(PARTY_PREFIX, '').trim()
+  if (spacedStripped && spacedStripped !== spaced) return spacedStripped
+  const compactStripped = spaced.replace(/\s+/g, '').replace(PARTY_PREFIX_COMPACT, '')
+  return compactStripped || spaced
 }
 
-function splitPeople(cell) {
-  return String(cell ?? '')
-    .split(/\n{2,}/)
-    .map((part) => collapseProseSpaces(part))
-    .filter(Boolean)
+function canonicalPartyLabel(text) {
+  return normalizeTableLabel(text)
+    .replace(/\s+/g, '')
+    .replace(/participants/g, 'participant')
+    .replace(/参会人员/g, '参会')
+    .replace(/与会人员/g, '与会')
+    .replace(/出席人员/g, '出席')
+}
+
+// The Word template repeats the column label as the first paragraph
+// ("participant customer", "function", "participant Herkules").
+function isTemplatePlaceholder(text, headerCell) {
+  const para = canonicalPartyLabel(text)
+  const header = canonicalPartyLabel(headerCell)
+  return Boolean(para && header && para === header)
+}
+
+function peopleInCell(cell, headerCell) {
+  return cellParagraphs(cell).filter((part) => !isTemplatePlaceholder(part, headerCell))
 }
 
 function buildAttendees(header, rows) {
-  const labels = (header || []).map((cell) => normalizeLabel(cell))
-  let customerCol = labels.findIndex((cell) => /customer/i.test(cell))
-  let otherCol = labels.findIndex((cell, index) => index !== customerCol && /participants?|\bwaldrich|\bworkshop|\bwasi\b/i.test(cell))
-  const functionCol = labels.findIndex((cell) => /function|title|role|职务/i.test(cell))
-  const peopleCols = labels
-    .map((cell, index) => (/participants?/i.test(cell) || /customer/i.test(cell) ? index : -1))
+  const cells = header || []
+  let customerCol = cells.findIndex((cell) => matchesLoose(cell, /customer|客户/i))
+  let otherCol = cells.findIndex((cell, index) => (
+    index !== customerCol
+    && matchesLoose(cell, /participants?|参会|与会|出席|\bwaldrich|\bworkshop|\bwasi\b|\bherkules\b|赫克力斯/i)
+  ))
+  const functionCol = cells.findIndex((cell) => matchesLoose(cell, /function|title|role|职务|职能|职位|职责/i))
+  const peopleCols = cells
+    .map((cell, index) => (matchesLoose(cell, /participants?|参会|与会|出席|customer|客户/i) ? index : -1))
     .filter((index) => index >= 0)
   if (customerCol < 0 && peopleCols.length) customerCol = peopleCols[0]
   if (otherCol < 0 && peopleCols.length > 1) otherCol = peopleCols.find((index) => index !== customerCol)
@@ -540,21 +584,24 @@ function buildAttendees(header, rows) {
     return group
   }
   const customerGroup = ensure(customerCol)
-  const otherGroup = ensure(otherCol)
+  const otherGroup = otherCol === customerCol ? customerGroup : ensure(otherCol)
 
   for (const row of rows) {
-    const left = customerCol >= 0 ? splitPeople(row[customerCol]) : []
-    const right = otherCol >= 0 ? splitPeople(row[otherCol]) : []
-    const roles = functionCol >= 0 ? splitPeople(row[functionCol]) : []
+    const left = customerCol >= 0 ? peopleInCell(row[customerCol], cells[customerCol]) : []
+    const right = otherCol >= 0 && otherCol !== customerCol
+      ? peopleInCell(row[otherCol], cells[otherCol])
+      : []
+    const roles = functionCol >= 0 ? peopleInCell(row[functionCol], cells[functionCol]) : []
     // The Function column sits between the two sides and, in these
     // templates, belongs to the adjacent customer/left names only.
+    // A missing role stays blank; nothing is invented.
     if (customerGroup) {
       left.forEach((name, index) => {
         const role = roles[index] || ''
         customerGroup.people.push(role ? `${name} (${role})` : name)
       })
     }
-    if (otherGroup) {
+    if (otherGroup && otherGroup !== customerGroup) {
       right.forEach((name) => {
         otherGroup.people.push(name)
       })
@@ -602,10 +649,9 @@ function letterheadBlocks(block) {
   const peopleRows = []
   let mode = 'fields'
   for (const row of rows) {
-    if (isEmptyRow(row)) {
-      if (mode === 'participants') mode = 'fields'
-      continue
-    }
+    // Blank rows are padding in the letterhead. They must not end the
+    // participants section: the names often sit one empty row under the header.
+    if (isEmptyRow(row)) continue
     if (isParticipantsHeaderRow(row)) {
       header = row
       mode = 'participants'
@@ -623,6 +669,11 @@ function letterheadBlocks(block) {
   if (fields.length) out.push({ type: 'meta', fields })
   const attendees = header ? buildAttendees(header, peopleRows) : null
   if (attendees) out.push(attendees)
+  else if (header && peopleRows.some((row) => row.some((cell, index) => peopleInCell(cell, header[index]).length))) {
+    // A participants header was present and names were still in the table.
+    // Keep the source table instead of publishing meta and dropping the people.
+    return out.length ? [...out, block] : [block]
+  }
   return out.length ? out : [block]
 }
 

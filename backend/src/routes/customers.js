@@ -6,6 +6,7 @@ import { randomBytes } from 'crypto';
 import { geocodeAddress } from '../services/geocode.js';
 import { visibleWhere } from './hotProjects.js';
 import { withCanDelete } from '../services/visitReportAccess.js';
+import { withWrittenAuthor } from '../services/visitReportAuthor.js';
 import { respondWithFieldService } from '../services/gmtFieldService.js';
 
 const router = express.Router();
@@ -220,7 +221,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
           orderBy: { visitDate: 'desc' },
           select: {
             id: true, title: true, visitDate: true, summary: true, status: true,
-            threadKey: true, author: { select: { id: true, name: true } },
+            threadKey: true, content: true, author: { select: { id: true, name: true } },
           },
         },
         noteEntries: NOTE_INCLUDE,
@@ -230,7 +231,12 @@ router.get('/:id', authenticateToken, async (req, res) => {
       return res.status(404).json({ error: 'Customer not found' });
     }
     // Same delete flag as the visit-report list. Reading the customer is unchanged.
-    customer.visitReports = (customer.visitReports || []).map((report) => withCanDelete(report, req.user));
+    // content is only used to read the letterhead From name, then dropped.
+    customer.visitReports = (customer.visitReports || []).map((report) => {
+      const shown = withWrittenAuthor(report);
+      const { content, ...rest } = shown;
+      return withCanDelete(rest, req.user);
+    });
     // Resolve each linked thread into a project card.
     const resolved = await resolveThreads(customer.projectLinks.map((l) => l.threadKey));
     customer.projects = customer.projectLinks.map((l) => ({
