@@ -70,16 +70,19 @@ export function saveValidationMessage(fields, t = {}) {
   return ''
 }
 
-// After a preserved Word import, warn only when the date field will actually
-// be empty. A date the user already set, or one found in the letterhead, is
-// not a reason to nag.
+// The amber notice is only for a Date of Visit value that was present and
+// could not be read, and only when the field will actually stay empty.
+// A missing or blank Date of Visit is not "unrecognized". A date the user
+// already set, or one read from the letterhead or the prose, is not a
+// reason to nag.
 export function shouldWarnMissingImportedDate({
   preserved = false,
   existingReport = false,
   touched = false,
   current = '',
   suggested = null,
+  visitDateUnrecognized = false,
 } = {}) {
-  if (!preserved) return false
+  if (!preserved || !visitDateUnrecognized) return false
   return !chooseImportedDate({ existingReport, touched, current, suggested })
 }

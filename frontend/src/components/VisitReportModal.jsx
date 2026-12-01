@@ -211,6 +211,7 @@ export default function VisitReportModal({ report, createMode, startEditing = fa
         touched: dateTouched,
         current: form.visitDate,
         suggested: data.visitDate,
+        visitDateUnrecognized: data.visitDateUnrecognized,
       })
       setMissingImportedDate(warnMissingDate)
       if (warnMissingDate) focusRequiredField(visitDateFieldRef)

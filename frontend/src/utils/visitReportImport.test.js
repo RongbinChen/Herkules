@@ -31,14 +31,17 @@ test('July 16th from the body fills Visit Date, and an unrecognized date does no
     suggested: '2026-07-16', current: today,
   }), '2026-07-16')
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, suggested: '2026-07-16', current: today,
+    preserved: true, suggested: '2026-07-16', current: today, visitDateUnrecognized: false,
   }), false)
   assert.equal(chooseImportedDate({
     suggested: null, current: today,
   }), '')
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, suggested: null, current: today,
+    preserved: true, suggested: null, current: today, visitDateUnrecognized: true,
   }), true)
+  assert.equal(shouldWarnMissingImportedDate({
+    preserved: true, suggested: null, current: today, visitDateUnrecognized: false,
+  }), false)
   assert.equal(chooseImportedDate({
     touched: true, suggested: '2026-07-16', current: '2026-08-01',
   }), '2026-08-01')
@@ -63,11 +66,14 @@ test('after AI Generate Report, a recognized Date of Visit fills an empty or def
     suggested: null, current: '2026-11-19',
   }), '')
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, suggested: '2026-11-14', current: '2026-11-19',
+    preserved: true, suggested: '2026-11-14', current: '2026-11-19', visitDateUnrecognized: false,
   }), false)
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, suggested: null, current: '2026-11-19',
+    preserved: true, suggested: null, current: '2026-11-19', visitDateUnrecognized: true,
   }), true)
+  assert.equal(shouldWarnMissingImportedDate({
+    preserved: true, suggested: null, current: '2026-11-19',
+  }), false)
 })
 
 test('a matched customer does not replace one the user already chose', () => {
@@ -136,21 +142,27 @@ test('save validation names the missing field in plain language, never raw ident
   assert.doesNotMatch(message, /\btitle\b/)
 })
 
-test('a preserved import with no letterhead date warns only when the form date is empty', () => {
+test('the unrecognized-date banner shows only when a Date of Visit value could not be parsed', () => {
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, current: '2026-11-18', suggested: null,
+    preserved: true, current: '2026-11-18', suggested: null, visitDateUnrecognized: true,
   }), true)
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, suggested: '2022-08-18', current: '2026-11-18',
+    preserved: true, current: '2026-11-18', suggested: null, visitDateUnrecognized: false,
   }), false)
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, touched: true, current: '2026-11-18', suggested: null,
+    preserved: true, current: '2026-11-18', suggested: null,
   }), false)
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: true, existingReport: true, current: '2022-08-18', suggested: null,
+    preserved: true, suggested: '2022-08-18', current: '2026-11-18', visitDateUnrecognized: true,
   }), false)
   assert.equal(shouldWarnMissingImportedDate({
-    preserved: false, current: '2026-11-18', suggested: null,
+    preserved: true, touched: true, current: '2026-11-18', suggested: null, visitDateUnrecognized: true,
+  }), false)
+  assert.equal(shouldWarnMissingImportedDate({
+    preserved: true, existingReport: true, current: '2022-08-18', suggested: null, visitDateUnrecognized: true,
+  }), false)
+  assert.equal(shouldWarnMissingImportedDate({
+    preserved: false, current: '2026-11-18', suggested: null, visitDateUnrecognized: true,
   }), false)
 })
 
@@ -187,6 +199,7 @@ test('AI Generate Report applies a preserved Word Date of Visit through chooseIm
   const modal = readFileSync(new URL('../components/VisitReportModal.jsx', import.meta.url), 'utf8')
   assert.match(modal, /chooseImportedDate\(\{ existingReport: Boolean\(report\), touched: dateTouched, current: f\.visitDate, suggested: data\.visitDate \}\)/)
   assert.match(modal, /shouldWarnMissingImportedDate/)
+  assert.match(modal, /visitDateUnrecognized: data\.visitDateUnrecognized/)
   assert.doesNotMatch(modal, /visitDate: data\.preserved\s*\?\s*\(data\.visitDate \|\| f\.visitDate\)/)
 })
 
