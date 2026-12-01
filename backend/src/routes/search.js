@@ -6,6 +6,7 @@ import { prisma } from '../index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { listProjectThreads } from '../services/chinabidding.js';
 import { withCanDelete } from '../services/visitReportAccess.js';
+import { withWrittenAuthor } from '../services/visitReportAuthor.js';
 import { visibleWhere } from './hotProjects.js';
 import {
   customerHref,
@@ -83,13 +84,18 @@ router.get('/', async (req, res) => {
       take: limit,
       select: {
         id: true, title: true, visitDate: true, summary: true, status: true, threadKey: true,
+        content: true,
         customer: { select: { id: true, name: true } },
         author: { select: { id: true, name: true } },
       },
     });
     return res.json({
       type,
-      results: reports.map((report) => ({ ...withCanDelete(report, req.user), href: reportHref(report.id) })),
+      results: reports.map((report) => {
+        const shown = withWrittenAuthor(report);
+        const { content, ...rest } = shown;
+        return { ...withCanDelete(rest, req.user), href: reportHref(report.id) };
+      }),
     });
     }
 

@@ -17,6 +17,7 @@ import {
 import { answerContractQuestion } from './contractQa.js';
 import { loadCustomerFieldService } from './gmtFieldService.js';
 import { presentFollowUpForAssistant, lockedContractResult } from './assistantFollowUp.js';
+import { withWrittenAuthor } from './visitReportAuthor.js';
 import {
   SITE_ORIGIN,
   customerHref,
@@ -435,7 +436,8 @@ const impl = {
     });
     const rows = selectMatching(found, s, (r) => [r.title, r.summary, r.rawNotes, r.customer?.name], 10);
     return rows.map((r) => {
-      const { content, rawNotes, ...rest } = r;
+      const shown = withWrittenAuthor(r);
+      const { content, rawNotes, ...rest } = shown;
       return {
         ...rest,
         type: 'report',
@@ -451,9 +453,10 @@ const impl = {
       include: { customer: { select: { id: true, name: true } }, author: { select: { name: true } } },
     });
     if (!r) return { error: 'report not found' };
+    const shown = withWrittenAuthor(r);
     return {
       id: r.id, type: 'report', title: r.title, visitDate: r.visitDate, status: r.status,
-      customer: r.customer?.name, author: r.author?.name, summary: r.summary,
+      customer: r.customer?.name, author: shown.author?.name, summary: r.summary,
       location: locationFromReportContent(r.content),
       content: r.content,
       href: reportHref(r.id),

@@ -56,7 +56,8 @@ import {
   removeVisitReportAndReminders,
   withCanDelete,
 } from '../services/visitReportAccess.js';
-import { resolveAuthorIdFromUsers } from '../services/visitReportAuthor.js';
+import { planReportCredit, resolveAuthorIdFromUsers, withWrittenAuthor } from '../services/visitReportAuthor.js';
+import { withLetterheadHeaderMeta } from '../../../shared/originalBodyBlocks.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
@@ -146,7 +147,7 @@ router.get('/', async (req, res) => {
     });
     // Read visibility stays "every logged-in user". canDelete is the only
     // addition: the uploader or an admin, same rule the DELETE route enforces.
-    res.json(reports.map((report) => withCanDelete(report, req.user)));
+    res.json(reports.map((report) => withCanDelete(withWrittenAuthor(report), req.user)));
   } catch (error) {
     console.error('Error listing visit reports:', error);
     res.status(500).json({ error: 'Failed to list visit reports' });
@@ -189,9 +190,14 @@ router.get('/duplicates', async (req, res) => {
         visitDate: true,
         createdAt: true,
         author: { select: { id: true, name: true } },
+        content: true,
       },
     });
-    res.json(reports);
+    res.json(reports.map((report) => {
+      const shown = withWrittenAuthor(report);
+      const { content, ...rest } = shown;
+      return rest;
+    }));
   } catch (error) {
     console.error('Error checking visit report duplicates:', error);
     res.status(500).json({ error: 'Failed to check duplicates' });
@@ -266,7 +272,8 @@ router.get('/:id', async (req, res) => {
       },
     });
     if (!report) return res.status(404).json({ error: 'Not found' });
-    res.json({ ...report, canEdit: canEdit(report, req.user), canDelete: canDeleteVisitReport(report, req.user) });
+    const shown = withWrittenAuthor(report);
+    res.json({ ...shown, canEdit: canEdit(report, req.user), canDelete: canDeleteVisitReport(report, req.user) });
   } catch (error) {
     console.error('Error fetching visit report:', error);
     res.status(500).json({ error: 'Failed to fetch visit report' });
@@ -582,9 +589,12 @@ router.post('/summarize', async (req, res) => {
 
 // Resolve the report's actual author (the docx "From" field) to a system user.
 // Unique case-insensitive contains-match; otherwise fall back to the uploader.
-async function resolveAuthorId(content, fallbackId) {
-  const users = await prisma.user.findMany({ select: { id: true, name: true } });
-  return resolveAuthorIdFromUsers(content, users, fallbackId);
+async function resolveAuthorPlan(content, fallbackId) {
+  const users = await prisma.user.findMany({ select: { id: true, name: true, team: true } });
+  return {
+    authorId: resolveAuthorIdFromUsers(content, users, fallbackId),
+    plan: planReportCredit(content, users),
+  };
 }
 
 // ── Create ─────────────────────────────────────────────────────────────────────
@@ -605,7 +615,8 @@ router.post('/', async (req, res) => {
       }
       throw err;
     }
-    const authorId = await resolveAuthorId(storedContent, req.user.userId);
+    storedContent = withLetterheadHeaderMeta(storedContent);
+    const { authorId, plan } = await resolveAuthorPlan(storedContent, req.user.userId);
     const storedAttachments = await attachmentsFromClient(attachments);
     const report = await prisma.visitReport.create({
       data: {
@@ -623,37 +634,42 @@ router.post('/', async (req, res) => {
       },
     });
 
-    // AI-extracted targets with a concrete date → REMINDER calendar events for
-    // the author (create only — updates never duplicate reminders).
+    // AI-extracted targets with a concrete date → REMINDER calendar events.
+    // Create only — updates never duplicate reminders. A matched From user
+    // gets them. A written From who is not a user sends them to Herkules
+    // co-travelers instead, and never to the account that merely saved the row.
     let remindersCreated = 0;
     const targets = reminderTargets(storedContent);
+    const recipientIds = plan.reminderUserIds == null ? [authorId] : plan.reminderUserIds;
     for (const tg of targets) {
       if (!tg?.title || !/^\d{4}-\d{2}-\d{2}$/.test(String(tg.date || ''))) continue;
-      try {
-        const start = new Date(`${tg.date}T09:00:00+08:00`);
-        await prisma.event.create({
-          data: {
-            // No target id exists on content.targets[]. This title is how the
-            // dashboard deep-links back to the row (`⏰ ` + title, 180 chars).
-            title: `⏰ ${String(tg.title).slice(0, 180)}`,
-            description: [`From visit report: ${title}`, tg.note ? `“${tg.note}”` : null].filter(Boolean).join('\n'),
-            start,
-            end: new Date(start.getTime() + 60 * 60 * 1000),
-            allDay: true,
-            category: 'REMINDER',
-            // Targets >30 days in the past (importing an old report) are history →
-            // DONE. Anything recent/future stays PLANNED — the owner decides via
-            // the dashboard's due-reminders prompt (done / postpone / delete).
-            status: start < new Date(Date.now() - 30 * 24 * 3600e3) ? 'DONE' : 'PLANNED',
-            color: '#e11d48',
-            customerId: report.customerId,
-            visitReportId: report.id, // clickable back-link to the source report
-            userId: authorId, // reminders belong to the report's actual author
-          },
-        });
-        remindersCreated++;
-      } catch (err) {
-        console.error('[visit-report] reminder event failed:', err.message);
+      for (const userId of recipientIds) {
+        try {
+          const start = new Date(`${tg.date}T09:00:00+08:00`);
+          await prisma.event.create({
+            data: {
+              // No target id exists on content.targets[]. This title is how the
+              // dashboard deep-links back to the row (`⏰ ` + title, 180 chars).
+              title: `⏰ ${String(tg.title).slice(0, 180)}`,
+              description: [`From visit report: ${title}`, tg.note ? `“${tg.note}”` : null].filter(Boolean).join('\n'),
+              start,
+              end: new Date(start.getTime() + 60 * 60 * 1000),
+              allDay: true,
+              category: 'REMINDER',
+              // Targets >30 days in the past (importing an old report) are history →
+              // DONE. Anything recent/future stays PLANNED — the owner decides via
+              // the dashboard's due-reminders prompt (done / postpone / delete).
+              status: start < new Date(Date.now() - 30 * 24 * 3600e3) ? 'DONE' : 'PLANNED',
+              color: '#e11d48',
+              customerId: report.customerId,
+              visitReportId: report.id, // clickable back-link to the source report
+              userId,
+            },
+          });
+          remindersCreated++;
+        } catch (err) {
+          console.error('[visit-report] reminder event failed:', err.message);
+        }
       }
     }
 
