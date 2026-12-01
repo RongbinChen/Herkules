@@ -467,6 +467,7 @@ export function preservedDraft({
   summaryError = null,
   targets = [],
   targetsError = null,
+  targetsModel,
   title = null,
   visitDate = null,
   visitDateUnrecognized = false,
@@ -474,6 +475,11 @@ export function preservedDraft({
 }) {
   const targetsOk = !targetsError;
   const recognizedVisitDate = visitDate || null;
+  // Callers that read the to-do list themselves pass targetsModel.
+  // Older callers still record the summary model when a model pass succeeded.
+  const recordedTargetsModel = targetsModel !== undefined
+    ? (targetsModel || null)
+    : (targetsOk ? SUMMARY_MODEL : null);
   return {
     preserved: true,
     title: title || null,
@@ -489,7 +495,7 @@ export function preservedDraft({
       warnings,
       targets: targetsOk ? targets : [],
       summaryModel: summary ? SUMMARY_MODEL : null,
-      targetsModel: targetsOk ? SUMMARY_MODEL : null,
+      targetsModel: recordedTargetsModel,
     }),
   };
 }
@@ -599,6 +605,236 @@ export async function enrichPreservedPhotos(fresh, { captionImage, writePhoto, g
     }
   }
   return { photos: saved, warnings };
+}
+
+// A whole line that introduces our next actions. Compared after emphasis,
+// trailing colons, and hyphens are folded ("To do:", "Follow-up", "待办事项").
+const ACTION_HEADING = /^(?:to ?dos?|todos?|things to do|to be done|action(?: items?| points?| list)?|actions(?: required)?|action required|open (?:points?|items?|actions?)|next (?:actions?|steps?)|follow ?ups?|tasks?|our (?:actions?|tasks?|next steps?)|待办(?:事项|清单)?|行动(?:项|事项)?|下一步|后续(?:事项|行动)?|开放(?:事项|问题)|待处理(?:事项)?|aufgaben?|offene punkte|nächste schritte|naechste schritte)$/i;
+
+const RESPONSIBLE_LABEL = /^(?:responsible|responsibility|owner|owners|who|assignee|assigned to|person|pic|负责人|责任人|担当|负责|verantwortlich)$/i;
+
+const DATE_LABEL = /^(?:date|due|due date|deadline|when|target date|by when|completion date|finish date|日期|截止|截止日期|期限|时间|完成日期|datum|termin|fällig|faellig)$/i;
+
+const LOOSE_ACTION_LABEL = /^(?:item|items|what|description|事项|内容|工作|主题)$/i;
+
+const INLINE_DATE = new RegExp([
+  String.raw`\b\d{4}\.\d{1,2}\.\d{1,2}\b`,
+  String.raw`\b\d{4}-\d{1,2}-\d{1,2}\b`,
+  String.raw`\b\d{4}/\d{1,2}/\d{1,2}\b`,
+  String.raw`\d{4}年\d{1,2}月\d{1,2}日`,
+  `\\b(?:${NARRATIVE_MONTH})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`,
+  `\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${NARRATIVE_MONTH})\\.?,?\\s+\\d{4}\\b`,
+].join('|'), 'gi');
+
+function visibleCell(value) {
+  return stripEmphasis(String(value ?? '')).replace(/\s+/g, ' ').trim();
+}
+
+function actionLabel(value) {
+  return visibleCell(value)
+    .replace(/[:：.;。；]+/g, ' ')
+    .replace(/[-–—_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isBareLabel(value) {
+  const label = actionLabel(value);
+  if (!label) return false;
+  return ACTION_HEADING.test(label) || RESPONSIBLE_LABEL.test(label) || DATE_LABEL.test(label);
+}
+
+function columnRole(value) {
+  const label = actionLabel(value);
+  if (!label) return null;
+  if (ACTION_HEADING.test(label)) return 'action';
+  if (RESPONSIBLE_LABEL.test(label)) return 'responsible';
+  if (DATE_LABEL.test(label)) return 'date';
+  if (LOOSE_ACTION_LABEL.test(label)) return 'loose-action';
+  return null;
+}
+
+// A date written in a to-do cell or list item. Month-only phrases
+// ("November 2028", "Mid 2028") are not a day, so they do not become a
+// calendar reminder. Ambiguous slash dates stay unset, same as parseSourceDate.
+function dateFromText(value) {
+  const text = visibleCell(value);
+  if (!text) return null;
+  const direct = parseSourceDate(text);
+  if (direct) return direct;
+  // A fresh copy: the shared pattern is global, and a stale lastIndex would
+  // skip a date in the next cell.
+  const found = [...text.matchAll(new RegExp(INLINE_DATE.source, 'gi'))];
+  for (let i = found.length - 1; i >= 0; i -= 1) {
+    const iso = parseSourceDate(found[i][0]);
+    if (iso) return iso;
+  }
+  return null;
+}
+
+function looksLikeResponsible(value) {
+  const text = visibleCell(value);
+  if (!text || text.length > 48 || /\d/.test(text) || /[!?。！？]/.test(text)) return false;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 6) return false;
+  return words.every((word) => /^[\p{L}.&/,/-]+$/u.test(word));
+}
+
+function makeTarget(action, responsible, rawDate, date) {
+  const title = visibleCell(action);
+  if (!title || isBareLabel(title)) return null;
+  const who = visibleCell(responsible);
+  const when = visibleCell(rawDate);
+  const noteParts = [];
+  if (who && actionLabel(who) !== actionLabel(title)) noteParts.push(who);
+  if (when && actionLabel(when) !== actionLabel(title) && actionLabel(when) !== actionLabel(who)) {
+    noteParts.push(when);
+  }
+  return {
+    title,
+    date: date || null,
+    note: noteParts.length ? noteParts.join(' · ') : null,
+  };
+}
+
+function rowLooksLikeHeader(row) {
+  const roles = (row || []).map(columnRole).filter(Boolean);
+  return roles.includes('action')
+    || roles.includes('loose-action')
+    || (roles.includes('responsible') && roles.includes('date'));
+}
+
+function splitTable(block) {
+  const body = (block?.rows || []).filter((row) => Array.isArray(row));
+  const hasHeader = Array.isArray(block?.header) && block.header.some((cell) => visibleCell(cell));
+  if (hasHeader) return { header: block.header, rows: body };
+  if (body.length && rowLooksLikeHeader(body[0])) {
+    return { header: body[0], rows: body.slice(1) };
+  }
+  return { header: null, rows: body };
+}
+
+function rowsFromUnlabeled(rows) {
+  const out = [];
+  for (const row of rows) {
+    const cells = (row || []).map(visibleCell);
+    const dated = [];
+    cells.forEach((cell, index) => {
+      if (!cell) return;
+      const parsed = parseSourceDate(cell) || (cell.length <= 40 ? dateFromText(cell) : null);
+      if (parsed) dated.push({ index, cell, parsed });
+    });
+    const datePick = dated.length ? dated[dated.length - 1] : null;
+    const candidates = cells
+      .map((cell, index) => ({ cell, index }))
+      .filter((item) => item.cell && (!datePick || item.index !== datePick.index));
+    if (!candidates.length) continue;
+    candidates.sort((a, b) => b.cell.length - a.cell.length);
+    const responsible = candidates.slice(1).find((item) => looksLikeResponsible(item.cell));
+    const target = makeTarget(
+      candidates[0].cell,
+      responsible ? responsible.cell : '',
+      datePick ? datePick.cell : '',
+      datePick ? datePick.parsed : dateFromText(candidates[0].cell),
+    );
+    if (target) out.push(target);
+  }
+  return out;
+}
+
+function targetsFromTable(block, { lenient = false } = {}) {
+  const { header, rows } = splitTable(block);
+  if (!header) return lenient ? rowsFromUnlabeled(rows) : [];
+  const roles = header.map(columnRole);
+  const actionIndex = roles.indexOf('action');
+  const looseIndex = roles.indexOf('loose-action');
+  const dateIndex = roles.indexOf('date');
+  const responsibleIndex = roles.indexOf('responsible');
+  let actionCol = actionIndex;
+  if (actionCol < 0 && lenient) actionCol = looseIndex;
+  if (actionCol < 0 && lenient && (dateIndex >= 0 || responsibleIndex >= 0)) {
+    actionCol = header.findIndex((_, index) => index !== dateIndex && index !== responsibleIndex);
+  }
+  if (actionCol < 0) {
+    // A generic "Item | Date" table is not our to-do list unless a heading
+    // just introduced it. "To do | Responsible | Date" qualifies on its own.
+    if (!lenient || rowLooksLikeHeader(header)) return [];
+    return rowsFromUnlabeled([header, ...rows]);
+  }
+  const out = [];
+  for (const row of rows) {
+    const action = row[actionCol];
+    const rawDate = dateIndex >= 0 ? visibleCell(row[dateIndex]) : '';
+    const date = rawDate ? dateFromText(rawDate) : dateFromText(action);
+    const target = makeTarget(
+      action,
+      responsibleIndex >= 0 ? row[responsibleIndex] : '',
+      rawDate,
+      date,
+    );
+    if (target) out.push(target);
+  }
+  return out;
+}
+
+function introducerText(block) {
+  if (!block || (block.type !== 'heading' && block.type !== 'paragraph')) return '';
+  return block.text || '';
+}
+
+function isActionIntroducer(block) {
+  const text = introducerText(block);
+  return Boolean(text) && ACTION_HEADING.test(actionLabel(text));
+}
+
+function targetsFromList(block) {
+  const out = [];
+  for (const item of block?.items || []) {
+    const text = visibleCell(typeof item === 'string' ? item : item?.text);
+    const target = makeTarget(text, '', '', dateFromText(text));
+    if (target) out.push(target);
+  }
+  return out;
+}
+
+// Our next actions, read from an explicit to-do / action / open-points list.
+// A To do | Responsible | Date table qualifies by its header. A bullet or
+// numbered list qualifies when the line above names that list. Customer
+// milestones, plant status, and other dated sentences are not targets.
+// The source text is not rewritten.
+export function targetsFromOriginalBody(text) {
+  const blocks = parseOriginalBody(text);
+  const targets = [];
+  const seen = new Set();
+  const push = (target) => {
+    if (!target?.title || targets.length >= 30) return;
+    const key = `${actionLabel(target.title)}|${target.date || ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    targets.push({
+      title: target.title,
+      date: target.date || null,
+      note: target.note || null,
+    });
+  };
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (block.type === 'table') {
+      const lenient = isActionIntroducer(blocks[i - 1]);
+      if (lenient) continue;
+      for (const target of targetsFromTable(block, { lenient: false })) push(target);
+      continue;
+    }
+    if (!isActionIntroducer(block)) continue;
+    const next = blocks[i + 1];
+    if (!next) continue;
+    const found = next.type === 'list'
+      ? targetsFromList(next)
+      : (next.type === 'table' ? targetsFromTable(next, { lenient: true }) : []);
+    for (const target of found) push(target);
+  }
+  return targets;
 }
 
 // Dated targets become calendar reminders on create. Updates do not call this.

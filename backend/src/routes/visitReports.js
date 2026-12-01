@@ -404,7 +404,7 @@ async function respondPreservedImport(req, res, { doc, files, customerId, visitD
   let targets = [];
   let targetsError = null;
   try {
-    targets = await extractVisitTargets(packed.originalBody, { visitDate });
+    targets = await extractVisitTargets(packed.originalBody);
   } catch (err) {
     targetsError = err.message || 'targets failed';
     console.error('[visit-report] targets kept off the body:', err.message);
@@ -440,6 +440,7 @@ async function respondPreservedImport(req, res, { doc, files, customerId, visitD
     summaryError,
     targets,
     targetsError,
+    targetsModel: targetsError ? null : 'todo-list',
     title,
     visitDate: recognizedVisitDate || null,
     visitDateUnrecognized: meta.visitDateUnrecognized,
@@ -645,7 +646,7 @@ router.post('/', async (req, res) => {
       },
     });
 
-    // AI-extracted targets with a concrete date → REMINDER calendar events.
+    // Dated to-do targets → REMINDER calendar events.
     // Create only — updates never duplicate reminders. A matched From user
     // gets them. A written From who is not a user sends them to Herkules
     // co-travelers instead, and never to the account that merely saved the row.
