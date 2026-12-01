@@ -7,7 +7,7 @@
 // for rendering; the defaults that matter — the reminder lead times — live
 // here, on the server that sends the mail).
 import { prisma } from '../index.js';
-import { milestoneReminderMail } from './followUpMail.js';
+import { followUpReminderEnvelope, milestoneReminderMail } from './followUpMail.js';
 
 // Ordered as the order actually runs. `lead` is the default reminder lead time
 // in days; a record can override it per milestone.
@@ -77,33 +77,11 @@ export function reminderDue(milestone, today = chinaDay()) {
 }
 
 // ── Who hears about it ───────────────────────────────────────────────────────
-// The assigned person is the addressee; the sales lead is copied so nothing
-// depends on one person reading their mail; the managing director is blind
-// copied so the copy list a customer-facing colleague sees stays short.
-//
-// Names are resolved against the user table so a change of address is one
-// profile edit, and the env vars exist for the case where the person is not a
-// user of this system at all.
-const CC_NAME = process.env.FOLLOWUP_CC_NAME || 'Stefan Elze';
-const BCC_NAME = process.env.FOLLOWUP_BCC_NAME || 'Rongbin Chen';
-
-async function emailForName(name) {
-  const u = await prisma.user.findFirst({
-    where: { name: { equals: name, mode: 'insensitive' } },
-    select: { email: true },
-  });
-  return u?.email || null;
-}
-
-export async function reminderRecipients(ownerEmail) {
-  const [cc, bcc] = await Promise.all([
-    process.env.FOLLOWUP_CC_EMAIL || emailForName(CC_NAME),
-    process.env.FOLLOWUP_BCC_EMAIL || emailForName(BCC_NAME),
-  ]);
-  // Never copy someone on their own mail — a person who is both the assignee
-  // and the sales lead would otherwise get it twice.
-  const drop = (addr) => (addr && addr.toLowerCase() !== (ownerEmail || '').toLowerCase() ? addr : null);
-  return { cc: drop(cc), bcc: drop(bcc) };
+// The person responsible for the record is the only addressee: the milestone
+// owner when that row has one, otherwise the follow-up owner. There is no
+// standing CC and no standing BCC.
+export function reminderRecipients({ milestoneOwner = null, followUpOwner = null } = {}) {
+  return followUpReminderEnvelope({ milestoneOwner, followUpOwner });
 }
 
 /**
@@ -139,7 +117,10 @@ export async function checkFollowUpMilestones() {
 
     // The milestone's own owner wins when it has one — payments are chased by
     // finance even on a project that belongs to sales.
-    const person = m.owner || m.followUp.owner;
+    const { person, to } = reminderRecipients({
+      milestoneOwner: m.owner,
+      followUpOwner: m.followUp.owner,
+    });
     const meta = MILESTONE_BY_KIND.get(m.kind);
 
     // The bell entry goes out even with no email configured and no assignee,
@@ -157,10 +138,9 @@ export async function checkFollowUpMilestones() {
       }).catch((e) => console.error('[followups] notification failed:', e.message));
     }
 
-    if (person?.email) {
-      const { cc, bcc } = await reminderRecipients(person.email);
+    if (to) {
       await milestoneReminderMail({
-        to: person.email, cc, bcc, milestone: m, followUp: m.followUp, meta, due,
+        to, milestone: m, followUp: m.followUp, meta, due,
       });
     }
 
