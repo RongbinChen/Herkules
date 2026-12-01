@@ -325,7 +325,7 @@ test('ordinal and abbreviated Date of Visit values parse, slash dates still do n
   assert.equal(parseSourceDate('07/14/2026'), null);
 });
 
-function twoUpLetterhead(visitValue, writingValue = '2026.12.01') {
+function twoUpLetterhead(visitValue, writingValue = '1999.06.15') {
   return [
     `| Company | Example Plant |  | Date | ${writingValue} |`,
     '| --- | --- | --- | --- | --- |',
@@ -351,6 +351,14 @@ test('unambiguous Date of Visit formats fill the visit date, and ambiguous ones 
     ['Nov 4th 2026', '2026-11-04'],
     ['November. 4, 2026', '2026-11-04'],
     ['4 November 2026', '2026-11-04'],
+    ['4. November 2026', '2026-11-04'],
+    ['4. Nov. 2026', '2026-11-04'],
+    ['04. November 2026', '2026-11-04'],
+    ['1. Dezember 2026', '2026-12-01'],
+    ['15. Januar 2026', '2026-01-15'],
+    ['3. März 2026', '2026-03-03'],
+    ['1. Mai 2026', '2026-05-01'],
+    ['2. Okt. 2026', '2026-10-02'],
     ['4th of November, 2026', '2026-11-04'],
     ['  **2026.11.04**  ', '2026-11-04'],
     ['*Nov. 4, 2026*', '2026-11-04'],
@@ -367,7 +375,7 @@ test('unambiguous Date of Visit formats fill the visit date, and ambiguous ones 
     const meta = sourceMeta(twoUpLetterhead(raw));
     assert.equal(meta.visitDate, iso, raw);
     assert.equal(meta.visitDateUnrecognized, false, raw);
-    assert.notEqual(meta.visitDate, '2026-12-01', raw);
+    assert.notEqual(meta.visitDate, '1999-06-15', raw);
   }
 
   for (const raw of [
@@ -396,6 +404,20 @@ test('unambiguous Date of Visit formats fill the visit date, and ambiguous ones 
   const ambiguous = sourceMeta('Date of Visit: 07.11.2026\nCompany: Example Plant');
   assert.equal(ambiguous.visitDate, null);
   assert.equal(ambiguous.visitDateUnrecognized, true);
+  assert.equal(parseSourceDate('04.11.2026'), null);
+  assert.equal(sourceMeta('Date of Visit: 4. November 2026').visitDate, '2026-11-04');
+  const germanVsWritingDate = sourceMeta(twoUpLetterhead('4. Nov. 2026', '1. Dezember 2026'));
+  assert.equal(germanVsWritingDate.visitDate, '2026-11-04');
+  assert.equal(germanVsWritingDate.visitDateUnrecognized, false);
+  assert.notEqual(germanVsWritingDate.visitDate, '2026-12-01');
+  const bareGermanDate = sourceMeta([
+    '| Date | 1. Dezember 2026 |',
+    '| --- | --- |',
+    '| Company | Example Plant |',
+  ].join('\n'));
+  assert.equal(bareGermanDate.visitDate, null);
+  assert.equal(bareGermanDate.visitDateUnrecognized, false);
+  assert.equal(bareGermanDate.customerName, 'Example Plant');
 
   assert.equal(sourceMeta('拜访日期：2026年11月4日').visitDate, '2026-11-04');
   assert.equal(sourceMeta('visit date: 2026.11.4').visitDate, '2026-11-04');

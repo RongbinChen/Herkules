@@ -176,18 +176,18 @@ export function preservedContent({
 
 // Summary and targets are optional. A failure there must not drop the body.
 const MONTHS = {
-  january: 1, jan: 1,
-  february: 2, feb: 2,
-  march: 3, mar: 3,
+  january: 1, jan: 1, januar: 1,
+  february: 2, feb: 2, februar: 2,
+  march: 3, mar: 3, märz: 3, maerz: 3, marz: 3, mrz: 3,
   april: 4, apr: 4,
-  may: 5,
-  june: 6, jun: 6,
-  july: 7, jul: 7,
+  may: 5, mai: 5,
+  june: 6, jun: 6, juni: 6,
+  july: 7, jul: 7, juli: 7,
   august: 8, aug: 8,
   september: 9, sept: 9, sep: 9,
-  october: 10, oct: 10,
+  october: 10, oct: 10, oktober: 10, okt: 10,
   november: 11, nov: 11,
-  december: 12, dec: 12,
+  december: 12, dec: 12, dezember: 12, dez: 12,
 };
 
 function monthNumber(name) {
@@ -219,9 +219,11 @@ function normalizeDateSource(raw) {
 // slashes, including mixed separators (`2026.11.04`, `2026-11-4`,
 // `2026/11/04`, `2026.11-04`). A Chinese date is accepted only when the
 // day is written (`2026年11月4日`); `2026年11月` and `2026年11月日` are not
-// dates. English month names and abbreviations may include a dot, an
-// ordinal, a comma, or "of". A year-last dotted date is accepted only when
-// one side is greater than 12 (`14.11.2026` is 14 November; `11.14.2026`
+// dates. English and German month names and abbreviations may include a
+// dot, an ordinal, a comma, or "of". A dot after the day is the German
+// ordinal (`4. November 2026`, `4. Nov. 2026`, `1. Dezember 2026`). A
+// year-last dotted date is accepted only when one side is greater than
+// 12 (`14.11.2026` is 14 November; `11.14.2026`
 // is 14 November). Both sides at 12 or under (`04.11.2026`, `07.11.2026`)
 // stay unset. A slash date that is not year-first (`07/14/2026`,
 // `14/07/2026`) stays unset. Nothing here invents "today". A compact
@@ -234,11 +236,11 @@ export function parseSourceDate(raw) {
   if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
   match = text.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日$/);
   if (match) return isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
-  match = text.match(/^(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+([A-Za-z]+)\.?,?\s*(\d{4})$/i);
+  match = text.match(/^(\d{1,2})(?:st|nd|rd|th)?(?:\.\s*|\s+)(?:of\s+)?([A-Za-zÄÖÜäöü]+)\.?,?\s*(\d{4})$/i);
   if (match && monthNumber(match[2])) {
     return isoDate(Number(match[3]), monthNumber(match[2]), Number(match[1]));
   }
-  match = text.match(/^([A-Za-z]+)\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})$/i);
+  match = text.match(/^([A-Za-zÄÖÜäöü]+)\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s*(\d{4})$/i);
   if (match && monthNumber(match[1])) {
     return isoDate(Number(match[3]), monthNumber(match[1]), Number(match[2]));
   }
