@@ -403,6 +403,9 @@ model VisitReport {
   rawNotes       String? // 原始输入（随手记 + 照片 OCR 文本）
   attachments    Json? // 附件元信息 [{ name, kind }]
   status         VisitReportStatus @default(DRAFT)
+  // 公开分享令牌（免登录只读）。空 = 未分享；清空即撤销，旧链接立即失效。
+  // 与 BidOpening.shareToken 同一形态，但不在创建时自动签发。
+  shareToken     String?           @unique
   aiModel        String?
   reminderEvents Event[] // calendar reminders auto-created from this report's targets
   createdAt      DateTime          @default(now())

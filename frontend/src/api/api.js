@@ -75,6 +75,15 @@ export const customersAPI = {
 export const visitReportsAPI = {
   list: (params = {}) => api.get('/visit-reports', { params }),
   get: (id) => api.get(`/visit-reports/${id}`),
+  // Public read-only view. The interceptor sends a bearer token only when one
+  // is still valid; the route itself does not require it.
+  getShared: (token) => api.get(`/visit-reports/share/${encodeURIComponent(token)}`),
+  sharedPhoto: (token, storedName) => api.get(
+    `/visit-reports/share/${encodeURIComponent(token)}/photos/${encodeURIComponent(storedName)}`,
+    { responseType: 'blob' },
+  ),
+  enableShare: (id) => api.post(`/visit-reports/${id}/share`),
+  disableShare: (id) => api.delete(`/visit-reports/${id}/share`),
   create: (data) => api.post('/visit-reports', data),
   // Reports already on file for the same customer on the same visit day. Warns
   // about a re-import or a second write-up of the same meeting; never blocks.
