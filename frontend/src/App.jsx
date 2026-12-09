@@ -18,6 +18,7 @@ import CustomerDetail from './components/CustomerDetail'
 import TripList from './components/TripList'
 import VisitReportList from './components/VisitReportList'
 import VisitReportDetail from './components/VisitReportDetail'
+import VisitReportShare from './components/VisitReportShare'
 import TripDetail from './components/TripDetail'
 import TripWizard from './components/trip-wizard/TripWizard'
 import TripShare from './components/TripShare'
@@ -67,6 +68,7 @@ function App() {
       <Route path="/trip/share/:token" element={<TripShare />} />
       <Route path="/customers/share/:token" element={<CustomerShare />} />
       <Route path="/bidopen/share/:token" element={<BidOpeningShare />} />
+      <Route path="/visit-reports/share/:token" element={<VisitReportShare />} />
       </Routes>
     </>
   )

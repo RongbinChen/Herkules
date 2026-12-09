@@ -2,12 +2,14 @@
 //
 // WeChat (and other messengers) build the rich link-card from the page's
 // <title> / Open Graph tags. The SPA's static index.html has none, so every
-// share used to render as a bare link. Nginx routes /bidopen/share/* and
-// /trip/share/* page requests here; we inject per-record title, description
-// and a thumbnail into the SPA shell, then the browser hydrates as usual.
+// share used to render as a bare link. Nginx routes /bidopen/share/*,
+// /trip/share/*, and /visit-reports/share/* page requests here; we inject
+// per-record title, description and a thumbnail into the SPA shell, then the
+// browser hydrates as usual.
 import express from 'express';
 import { readFileSync } from 'fs';
 import { prisma } from '../index.js';
+import { isShareToken, visitReportShareCard } from '../services/visitReportShare.js';
 
 const router = express.Router();
 
@@ -73,6 +75,39 @@ router.get('/bidopen/share/:token', async (req, res) => {
     }
   } catch (err) {
     console.error('[shareMeta] bidopen lookup failed:', err.message);
+  }
+  res.type('html').send(html);
+});
+
+router.get('/visit-reports/share/:token', async (req, res) => {
+  let html;
+  try {
+    html = loadShell();
+  } catch (err) {
+    console.error('[shareMeta] cannot read SPA shell:', err.message);
+    return res.status(500).send('Server error');
+  }
+  // A shared report is an unlisted document. Ask crawlers not to index the
+  // shell even when the token is unknown.
+  html = html.replace('</head>', '    <meta name="robots" content="noindex">\n  </head>');
+  try {
+    if (isShareToken(req.params.token)) {
+      const report = await prisma.visitReport.findUnique({
+        where: { shareToken: req.params.token },
+        select: {
+          title: true,
+          summary: true,
+          visitDate: true,
+          customer: { select: { name: true } },
+        },
+      });
+      if (report) {
+        const card = visitReportShareCard(report);
+        html = withMeta(html, { ...card, url: `${SITE_ORIGIN}${req.originalUrl}` });
+      }
+    }
+  } catch (err) {
+    console.error('[shareMeta] visit report lookup failed:', err.message);
   }
   res.type('html').send(html);
 });

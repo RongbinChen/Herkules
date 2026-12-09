@@ -4,9 +4,22 @@ import { useState } from 'react'
 
 const KEY = 'vrLang'
 
+function readStoredLang() {
+  try {
+    const stored = localStorage.getItem(KEY)
+    return stored === 'zh' ? 'zh' : 'en'
+  } catch {
+    return 'en'
+  }
+}
+
 export function useVRLang() {
-  const [lang, setLangState] = useState(() => localStorage.getItem(KEY) || 'en')
-  const setLang = (l) => { setLangState(l); localStorage.setItem(KEY, l) }
+  const [lang, setLangState] = useState(readStoredLang)
+  const setLang = (l) => {
+    const next = l === 'zh' ? 'zh' : 'en'
+    setLangState(next)
+    try { localStorage.setItem(KEY, next) } catch { /* a public visitor may have storage blocked */ }
+  }
   return [lang, setLang]
 }
 
@@ -105,6 +118,22 @@ export const STRINGS = {
     backToList: '← Visit Reports',
     exportWord: '⬇ Word',
     exportFailed: 'Failed to export Word document',
+    share: 'Share',
+    shareOn: 'Shared',
+    shareTitle: 'Share link',
+    shareHint: 'Anyone with this link can read this report without signing in. The page is read-only.',
+    shareOff: 'Sharing is off. Only signed-in colleagues can open this report.',
+    shareCreate: 'Create link',
+    shareCreating: 'Creating…',
+    shareCopy: 'Copy link',
+    shareCopied: 'Copied',
+    shareRevoke: 'Turn off sharing',
+    shareRevoking: 'Turning off…',
+    shareRevokeHint: 'The current link stops working immediately.',
+    shareFailed: 'Could not update sharing. Try again.',
+    publicReadOnly: 'Read-only · no sign-in required',
+    shareNotFound: 'This link is invalid, or sharing has been turned off.',
+    shareLoadFailed: 'Could not load this report.',
     reportPhotos: 'Report photos',
     captionPlaceholder: 'Short caption…',
     captionEditHint: 'Click the text to edit this caption.',
@@ -223,6 +252,22 @@ export const STRINGS = {
     backToList: '← 拜访报告',
     exportWord: '⬇ Word',
     exportFailed: '导出 Word 失败',
+    share: '分享',
+    shareOn: '已分享',
+    shareTitle: '分享链接',
+    shareHint: '拿到链接的人无需登录即可只读查看这篇报告。',
+    shareOff: '当前未分享。只有登录后的同事能打开这篇报告。',
+    shareCreate: '生成链接',
+    shareCreating: '生成中…',
+    shareCopy: '复制链接',
+    shareCopied: '已复制',
+    shareRevoke: '停止分享',
+    shareRevoking: '正在关闭…',
+    shareRevokeHint: '当前链接会立即失效。',
+    shareFailed: '分享设置失败，请重试。',
+    publicReadOnly: '只读 · 无需登录',
+    shareNotFound: '链接无效，或分享已关闭。',
+    shareLoadFailed: '这篇报告没有加载成功。',
     reportPhotos: '报告图片',
     captionPlaceholder: '简短说明…',
     captionEditHint: '点击文字即可修改说明。',

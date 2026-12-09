@@ -287,9 +287,12 @@ test('reading an imported report shows inlined photos in the body and only unuse
 
 test('the detail page inlines photos in the preserved body and sends only leftovers to the gallery', () => {
   const detail = readFileSync(new URL('../VisitReportDetail.jsx', import.meta.url), 'utf8')
-  assert.match(detail, /leftoverPhotos\(content\.originalBody, report\.attachments\)/)
-  assert.match(detail, /photos=\{report\.attachments\}/)
-  assert.match(detail, /<OriginalBody/)
+  const article = readFileSync(new URL('./VisitReportArticle.jsx', import.meta.url), 'utf8')
+  // The logged-in page and the public share page render this same article.
+  assert.match(detail, /<VisitReportArticle/)
+  assert.match(article, /leftoverPhotos\(content\.originalBody, report\.attachments\)/)
+  assert.match(article, /photos=\{report\.attachments\}/)
+  assert.match(article, /<OriginalBody/)
 })
 
 test('loose lists render as 1, 2, 3 and keep a muted aside before item 5', async () => {

@@ -98,10 +98,13 @@ test('reading a finalized report has no caption editor; editing the whole report
 
 test('the detail page does not edit captions, and save keeps the latest draft', () => {
   const detail = readFileSync(new URL('../VisitReportDetail.jsx', import.meta.url), 'utf8')
+  const article = readFileSync(new URL('./VisitReportArticle.jsx', import.meta.url), 'utf8')
   const modal = readFileSync(new URL('../VisitReportModal.jsx', import.meta.url), 'utf8')
-  assert.doesNotMatch(detail, /editable=/)
-  assert.doesNotMatch(detail, /regenerateCaption/)
-  assert.doesNotMatch(detail, /onCaptionChange/)
+  for (const src of [detail, article]) {
+    assert.doesNotMatch(src, /editable=/)
+    assert.doesNotMatch(src, /regenerateCaption/)
+    assert.doesNotMatch(src, /onCaptionChange/)
+  }
   assert.match(modal, /captionDraft/)
   assert.doesNotMatch(modal, /visitReportsAPI\.regenerateCaption/)
   assert.match(modal, /attachments: attachmentsRef\.current/)
@@ -109,7 +112,9 @@ test('the detail page does not edit captions, and save keeps the latest draft', 
 })
 
 test('the photo block sits after the report body on the detail page and in the editor', () => {
-  for (const file of ['../VisitReportDetail.jsx', '../VisitReportModal.jsx']) {
+  const detail = readFileSync(new URL('../VisitReportDetail.jsx', import.meta.url), 'utf8')
+  assert.match(detail, /<VisitReportArticle/)
+  for (const file of ['./VisitReportArticle.jsx', '../VisitReportModal.jsx']) {
     const src = readFileSync(new URL(file, import.meta.url), 'utf8')
     const photos = src.indexOf('<ReportPhotos')
     const tables = src.indexOf('tables.length')
