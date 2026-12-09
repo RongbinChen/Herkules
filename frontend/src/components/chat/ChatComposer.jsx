@@ -2,7 +2,12 @@ import { useEffect, useRef } from 'react'
 
 // Sticky chat input. `children` render inside the same relative wrapper as the
 // form, so a caller can float a panel above it (CommandSearch puts its slash
-// command palette there).
+// command palette there). `aboveSlot` is in normal flow just above the field,
+// still inside the sticky box, so a control such as "clear conversation" stays
+// next to the input. The palette is `absolute bottom-full`, so it opens above
+// that slot instead of covering it. The box paints the page background and
+// keeps its own bottom inset, so a long transcript does not show through the
+// field or that control while the page is scrolled.
 //
 // Two details that look cosmetic but are not:
 //   - `text-base sm:text-sm` — iOS auto-zooms the viewport on focus for any
@@ -23,6 +28,7 @@ export default function ChatComposer({
   sendDisabled,
   inputRef,
   autoFocusDesktop = true,
+  aboveSlot = null,
   children,
 }) {
   const innerRef = useRef(null)
@@ -39,8 +45,9 @@ export default function ChatComposer({
   }
 
   return (
-    <div className="sticky bottom-3 mt-auto">
+    <div className="sticky bottom-0 z-10 mt-auto bg-slate-50 pb-3 pt-1">
       <div className="relative">
+        {aboveSlot}
         <form
           onSubmit={(e) => { e.preventDefault(); onSubmit?.() }}
           className="flex items-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 shadow-lg focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-100"
