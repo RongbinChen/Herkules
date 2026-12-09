@@ -60,6 +60,14 @@ export function examplesForLang(lang) {
   return [EXAMPLES.en[0], EXAMPLES.zh[0], EXAMPLES.en[2], EXAMPLES.zh[3]]
 }
 
+// Label for the control that starts a fresh Ask AI thread. Follows the same
+// language toggle as the welcome examples. Auto stays English, matching the
+// rest of the page chrome.
+export function conversationClearCopy(lang) {
+  if (lang === 'zh') return { label: '清空', ariaLabel: '清空对话' }
+  return { label: 'Clear', ariaLabel: 'Clear conversation' }
+}
+
 export const TOOL_LABEL = {
   search_customers: 'Customers', get_customer: 'Customer profile', search_projects: 'Tenders',
   get_bidding_stats: 'Market stats', search_reports: 'Visit reports', get_report: 'Report',

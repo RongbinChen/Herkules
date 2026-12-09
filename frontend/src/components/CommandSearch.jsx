@@ -10,7 +10,7 @@ import { statusMeta, tierMeta } from '../constants/customer'
 import ChatThread from './chat/ChatThread'
 import ChatComposer from './chat/ChatComposer'
 import {
-  COMMANDS, CMD_BY_KEY, parseInput, resultHref, examplesForLang, TOOL_LABEL,
+  COMMANDS, CMD_BY_KEY, parseInput, resultHref, examplesForLang, conversationClearCopy, TOOL_LABEL,
 } from '../utils/commandSearch'
 
 const STAGE_LABEL = { TENDER: 'Tender', CHANGE: 'Change', EVALUATION: 'Evaluation', AWARD: 'Award' }
@@ -211,6 +211,11 @@ export default function CommandSearch() {
 
   const showWelcome = chat.length === 0 && parsed.mode === 'idle' && !raw
   const examples = examplesForLang(lang)
+  const clearCopy = conversationClearCopy(lang)
+  // Same condition as the old header control: a thread you can leave, including
+  // one that was just started and is still empty. It lives on the sticky
+  // composer so a long transcript does not hide it at the top of the page.
+  const canClearConversation = chat.length > 0 || threadId
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -246,12 +251,6 @@ export default function CommandSearch() {
                   <option key={t.id} value={t.id}>{t.title || 'Conversation'}</option>
                 ))}
               </select>
-            )}
-            {(chat.length > 0 || threadId) && (
-              <button onClick={startFresh}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 transition hover:bg-slate-50">
-                ✕ Clear
-              </button>
             )}
           </div>
         </div>
@@ -412,6 +411,19 @@ export default function CommandSearch() {
           onClear={() => { setRaw(''); setResults(null) }}
           showSend={!raw.startsWith('/')}
           sendDisabled={!raw.trim() || chatLoading}
+          aboveSlot={canClearConversation ? (
+            <div className="mb-1.5 flex justify-end">
+              <button
+                type="button"
+                onClick={startFresh}
+                aria-label={clearCopy.ariaLabel}
+                className="inline-flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-500 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700"
+              >
+                <span aria-hidden="true">✕</span>
+                {clearCopy.label}
+              </button>
+            </div>
+          ) : null}
           leftSlot={parsed.mode === 'search' && CMD_BY_KEY[parsed.type] && (
             <span className="shrink-0 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
               {CMD_BY_KEY[parsed.type].icon} {parsed.type}
