@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
-import { mkdtemp, readdir, rm } from 'fs/promises';
+import { openAsBlob } from 'fs';
+import { mkdtemp, readdir, rm, truncate, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -11,6 +12,7 @@ import { createLibraryRouter } from '../src/routes/library.js';
 import { createMemoryFileStore, createDgxFileStore, LibraryOfflineError } from '../src/services/fileLibraryStore.js';
 import { createLibraryServer } from '../scripts/dgx-file-library.mjs';
 import { createMemoryLibraryDb } from './memoryLibraryDb.js';
+import { MAX_LIBRARY_BYTES } from '../../shared/fileLibrary.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'library-route-test-secret';
 
@@ -358,5 +360,48 @@ test('an upload through the router lands only in the DGX directory and the temp 
     daemon.close();
     await rm(dir, { recursive: true, force: true });
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+async function uploadSized(base, size) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'herkules-sized-'));
+  const file = path.join(dir, 'sized.dwg');
+  await writeFile(file, Buffer.from([1]));
+  await truncate(file, size);
+  const body = new FormData();
+  body.append('file', await openAsBlob(file), 'sized.dwg');
+  try {
+    const res = await fetch(`${base}/files`, {
+      method: 'POST',
+      headers: { Authorization: bearer(1) },
+      body,
+    });
+    const data = await res.json();
+    return { status: res.status, data };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('a file of exactly 60 MB is stored and one byte more is rejected', async () => {
+  const store = createMemoryFileStore();
+  const { server, base } = await boot({ store });
+  try {
+    const ok = await uploadSized(base, MAX_LIBRARY_BYTES);
+    assert.equal(ok.status, 201, JSON.stringify(ok.data));
+    assert.equal(ok.data.size, MAX_LIBRARY_BYTES);
+    assert.equal(ok.data.name, 'sized.dwg');
+    assert.equal([...store.files.values()][0].length, MAX_LIBRARY_BYTES);
+
+    const over = await uploadSized(base, MAX_LIBRARY_BYTES + 1);
+    assert.equal(over.status, 413);
+    assert.equal(over.data.code, 'TOO_LARGE');
+    assert.match(over.data.error, /60 MB/);
+    assert.equal(store.files.size, 1);
+    const list = await fetch(`${base}/nodes`, { headers: { Authorization: bearer(1) } });
+    const names = (await list.json()).nodes.map((node) => node.name);
+    assert.deepEqual(names, ['sized.dwg']);
+  } finally {
+    server.close();
   }
 });

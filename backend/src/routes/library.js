@@ -91,7 +91,11 @@ export function createLibraryRouter({ prisma, store = fileLibraryStoreFromEnv(),
       // Generated name. The original name is metadata, never a path.
       filename: (_req, _file, cb) => cb(null, randomUUID()),
     }),
-    limits: { fileSize: MAX_LIBRARY_BYTES, files: 1 },
+    // Busboy emits "limit" when the count reaches this ceiling, so a file of
+    // exactly that many bytes is refused. One extra byte lets a 60 MiB file
+    // through. The service still rejects anything larger than 60 MiB, and a
+    // file of 60 MiB + 1 byte hits this ceiling and is refused here.
+    limits: { fileSize: MAX_LIBRARY_BYTES + 1, files: 1 },
     fileFilter: (_req, file, cb) => {
       const name = decodeOriginalName(file.originalname);
       const clean = sanitizeLibraryName(name);
@@ -107,7 +111,7 @@ export function createLibraryRouter({ prisma, store = fileLibraryStoreFromEnv(),
     upload.single('file')(req, res, (err) => {
       if (!err) return next();
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(413).json({ error: 'File is larger than 40 MB', code: 'TOO_LARGE' });
+        return res.status(413).json({ error: 'File is larger than 60 MB', code: 'TOO_LARGE' });
       }
       return res.status(400).json({ error: err.message || 'Upload rejected', code: 'BAD_TYPE' });
     });

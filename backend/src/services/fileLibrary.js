@@ -240,7 +240,7 @@ export async function saveUpload(db, store, { parentId, originalName, tempPath, 
     throw new LibraryError(400, 'BAD_TYPE', 'This file type is not accepted');
   }
   if (byteSize > MAX_LIBRARY_BYTES) {
-    throw new LibraryError(413, 'TOO_LARGE', 'File is larger than 40 MB');
+    throw new LibraryError(413, 'TOO_LARGE', 'File is larger than 60 MB');
   }
   const parent = await resolveParent(db, parentId ?? null);
   const folderKey = folderKeyFor(parent?.id ?? null);

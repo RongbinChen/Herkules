@@ -46,8 +46,13 @@
  *        cd backend && npx prisma db push && npx prisma generate
  *      The push adds tables only. Then re-run the deploy workflow.
  *
- *   Nginx does not need a change for files up to 40 MB: proxy/nginx-host.conf
- *   already allows 45 MB, and /api/ is already proxied. Do not raise it here.
+ *   One library file may be 60 MiB. Nginx must allow the multipart body around
+ *   it. The repo copies proxy/nginx.conf (Docker sandbox) and
+ *   proxy/nginx-host.conf say client_max_body_size 64m. Neither is installed
+ *   by deploy. The live host config is /etc/nginx/sites-enabled/herkulesgroup
+ *   (it was 45m). On the VPS, set that directive to 64m, then:
+ *     sudo nginx -t && sudo systemctl reload nginx
+ *   Do not do that from the app deploy.
  *
  * Object names are UUID + extension. Anything else, including "..", is 400.
  */

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MAX_LIBRARY_BYTES,
   conflictName,
@@ -103,7 +106,18 @@ test('download header keeps a Chinese filename and forces attachment', () => {
   assert.match(header, /%E6%80%BB/);
   assert.doesNotMatch(header, /[\r\n]/);
   assert.equal(fileTypeLabel(DWG), 'DWG');
-  assert.equal(MAX_LIBRARY_BYTES, 40 * 1024 * 1024);
+  assert.equal(MAX_LIBRARY_BYTES, 60 * 1024 * 1024);
+});
+
+test('checked-in nginx is 64m so a 60 MiB file plus multipart overhead fits', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  for (const rel of ['proxy/nginx.conf', 'proxy/nginx-host.conf']) {
+    const text = readFileSync(path.join(root, rel), 'utf8');
+    assert.match(text, /client_max_body_size\s+64m;/);
+    assert.equal(text.includes('client_max_body_size 45m'), false);
+  }
+  // 64 MiB is the request ceiling. The app still stops at 60 MiB of file bytes.
+  assert.ok(64 * 1024 * 1024 > MAX_LIBRARY_BYTES + 1024 * 1024);
 });
 
 test('the library directory is not the contract store', () => {

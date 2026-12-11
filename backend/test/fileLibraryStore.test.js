@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'http';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { createLibraryServer } from '../scripts/dgx-file-library.mjs';
 import { createDgxFileStore, fileLibraryStoreFromEnv } from '../src/services/fileLibraryStore.js';
-import { storedNameFor } from '../../shared/fileLibrary.js';
+import { MAX_LIBRARY_BYTES, storedNameFor } from '../../shared/fileLibrary.js';
 
 const TOKEN = 'library-test-token-0123456789';
 
@@ -98,6 +99,42 @@ test('daemon refuses a second put of the same object and an oversized body', asy
     assert.equal(big.status, 413);
     const names = await readdir(dir);
     assert.deepEqual(names.filter((item) => !item.endsWith('.partial')), [name]);
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the daemon default ceiling is 60 MiB and refuses a larger declared body', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'herkules-lib-'));
+  const server = createLibraryServer({ dir, token: TOKEN });
+  const port = await listen(server);
+  const name = storedNameFor('plan.dwg', randomUUID());
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        method: 'PUT',
+        path: `/objects/${name}`,
+        headers: {
+          'X-Library-Token': TOKEN,
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(MAX_LIBRARY_BYTES + 1),
+        },
+      }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', (err) => {
+        if (err.code === 'ECONNRESET') resolve(413);
+        else reject(err);
+      });
+      req.end();
+    });
+    assert.equal(status, 413);
+    assert.equal(MAX_LIBRARY_BYTES, 60 * 1024 * 1024);
+    assert.deepEqual(await readdir(dir), []);
   } finally {
     server.close();
     await rm(dir, { recursive: true, force: true });

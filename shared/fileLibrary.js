@@ -4,7 +4,7 @@
 // paths. The bytes live on the DGX under a generated stored name; this module
 // only decides what a person is allowed to call a file, and what may be stored.
 
-export const MAX_LIBRARY_BYTES = 40 * 1024 * 1024;
+export const MAX_LIBRARY_BYTES = 60 * 1024 * 1024;
 export const MAX_LIBRARY_NAME = 180;
 
 // A public download link always expires. These are the only periods the
