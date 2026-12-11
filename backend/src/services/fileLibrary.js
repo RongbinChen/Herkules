@@ -13,6 +13,7 @@ import {
   isAllowedLibraryFile,
   isSafeStoredName,
   parseNodeId,
+  proposedLibraryName,
   sanitizeLibraryName,
   shareDownloadPath,
   SHARE_DAY_CHOICES,
@@ -277,9 +278,10 @@ export async function saveUpload(db, store, { parentId, originalName, tempPath, 
 }
 
 export async function renameNode(db, { id, name, userId }) {
-  const clean = sanitizeLibraryName(name);
-  if (!clean.ok) throw new LibraryError(400, 'BAD_NAME', clean.error);
   const node = await getNode(db, id);
+  // Display name only. storedName, the DGX object, and share tokens stay put.
+  const clean = proposedLibraryName(node, name);
+  if (!clean.ok) throw new LibraryError(400, 'BAD_NAME', 'That name is not allowed');
   if (node.kind === 'FILE' && !isAllowedLibraryFile(clean.name)) {
     throw new LibraryError(400, 'BAD_TYPE', 'This file type is not accepted');
   }

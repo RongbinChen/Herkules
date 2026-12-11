@@ -79,6 +79,25 @@ export function sanitizeLibraryName(raw) {
   return { ok: true, name };
 }
 
+// A rename is typed. Unlike an upload, a slash is not a path to peel off — it
+// is rejected. A file keeps its extension when the typed name has none, so
+// replacing a WeChat hash does not strip ".mp4" unless a new ending is typed.
+export function proposedLibraryName(node, typed) {
+  const raw = String(typed ?? '');
+  if (!raw.trim()) return { ok: false, code: 'EMPTY' };
+  if (/[\\/\u0000]/.test(raw)) return { ok: false, code: 'PATH' };
+  let name = raw.trim();
+  if (node?.kind === 'FILE') {
+    const ext = libraryExtname(node.name || '');
+    if (ext && !libraryExtname(name)) {
+      name = `${name.replace(/[. ]+$/g, '')}${ext}`;
+    }
+  }
+  const clean = sanitizeLibraryName(name);
+  if (!clean.ok) return { ok: false, code: 'EMPTY' };
+  return { ok: true, name: clean.name, code: null };
+}
+
 export function folderKeyFor(parentId) {
   if (parentId == null) return 'root';
   return String(parentId);

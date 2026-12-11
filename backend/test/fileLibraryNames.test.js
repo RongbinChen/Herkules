@@ -13,6 +13,7 @@ import {
   isAllowedLibraryFile,
   isSafeStoredName,
   parseNodeId,
+  proposedLibraryName,
   sanitizeLibraryName,
   shareDownloadPath,
   SHARE_DAY_CHOICES,
@@ -43,6 +44,18 @@ test('a path in the upload name is reduced to a basename, never a path', () => {
   assert.equal(sanitizeLibraryName('.').ok, false);
   assert.equal(sanitizeLibraryName('   ').ok, false);
   assert.equal(sanitizeLibraryName('plan\u0000.dwg').name, 'plan.dwg');
+});
+
+test('a rename keeps a missing extension and rejects slashes', () => {
+  const file = { kind: 'FILE', name: '690d18eb9a3af6ff474de12347385033.mp4' };
+  assert.deepEqual(proposedLibraryName(file, '现场视频'), { ok: true, name: '现场视频.mp4', code: null });
+  assert.deepEqual(proposedLibraryName(file, '现场视频.mp4'), { ok: true, name: '现场视频.mp4', code: null });
+  assert.deepEqual(proposedLibraryName(file, '现场视频.mov'), { ok: true, name: '现场视频.mov', code: null });
+  assert.equal(proposedLibraryName(file, 'a/b.mp4').code, 'PATH');
+  assert.equal(proposedLibraryName(file, 'a\\b.mp4').code, 'PATH');
+  assert.equal(proposedLibraryName(file, '   ').code, 'EMPTY');
+  assert.deepEqual(proposedLibraryName({ kind: 'FOLDER', name: '总图' }, '图纸'), { ok: true, name: '图纸', code: null });
+  assert.equal(proposedLibraryName({ kind: 'FOLDER', name: '总图' }, '图纸/备份').code, 'PATH');
 });
 
 test('stored names are uuid plus extension and reject traversal', () => {

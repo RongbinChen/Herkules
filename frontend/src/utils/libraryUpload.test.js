@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { MAX_LIBRARY_BYTES, isAllowedLibraryFile } from '../../../shared/fileLibrary.js';
 import { FILES_STRINGS, libraryErrorText } from '../i18n/files.js';
-import { classifyAndCopy, consumePicker, settleUpload } from './libraryUpload.js';
+import {
+  batchPercent,
+  classifyAndCopy,
+  collectDrop,
+  consumePicker,
+  describeLibraryProgress,
+  folderIdFromDropTarget,
+  isFileDrag,
+  settleUpload,
+} from './libraryUpload.js';
 
 const MP4 = '690d18eb9a3af6ff474de12347385033.mp4';
 
@@ -122,8 +131,14 @@ test('upload failures stay visible after a refresh that clears the banner', asyn
 
 test('the files page does not clear the picker before the upload copy', () => {
   const src = readFileSync(new URL('../components/FilesPage.jsx', import.meta.url), 'utf8');
+  const api = readFileSync(new URL('../api/api.js', import.meta.url), 'utf8');
   assert.match(src, /consumePicker\(pickerInput/);
   assert.match(src, /settleUpload\(/);
+  assert.match(src, /collectDrop\(/);
+  assert.match(src, /describeLibraryProgress\(/);
+  assert.match(src, /data-drop-folder/);
+  assert.match(src, /proposedLibraryName\(/);
+  assert.match(api, /onUploadProgress/);
   assert.doesNotMatch(src, /uploadFiles\([\s\S]{0,80}\);\s*event\.target\.value\s*=\s*''/);
 });
 
@@ -133,4 +148,71 @@ test('classifyAndCopy reads a dropped file into memory before upload', async () 
   assert.equal(failures.length, 0);
   assert.equal(copies[0].size, 2);
   assert.equal(copies[0].name, 'clip.mp4');
+});
+
+test('a dropped folder is skipped and an empty text file is kept', () => {
+  const note = new File(['hi'], 'note.txt', { type: 'text/plain' });
+  const empty = new File([], 'blank.txt', { type: '' });
+  const folderFile = new File([], 'Photos');
+  const dataTransfer = {
+    types: ['Files'],
+    items: [
+      {
+        kind: 'file',
+        getAsFile: () => note,
+        webkitGetAsEntry: () => ({ isDirectory: false, isFile: true, name: note.name }),
+      },
+      {
+        kind: 'file',
+        getAsFile: () => folderFile,
+        webkitGetAsEntry: () => ({ isDirectory: true, isFile: false, name: 'Photos' }),
+      },
+    ],
+  };
+  assert.equal(isFileDrag(dataTransfer), true);
+  const collected = collectDrop(dataTransfer);
+  assert.deepEqual(collected.directories, ['Photos']);
+  assert.deepEqual(collected.files.map((file) => file.name), ['note.txt']);
+
+  const fallback = collectDrop({
+    files: [empty, folderFile],
+  });
+  assert.deepEqual(fallback.files.map((file) => file.name), ['blank.txt']);
+  assert.deepEqual(fallback.directories, ['Photos']);
+  assert.equal(isFileDrag({ types: ['text/plain'] }), false);
+});
+
+test('a folder row is the drop target only when the pointer is on that row', () => {
+  const row = {
+    getAttribute: (name) => (name === 'data-drop-folder' ? '8' : null),
+    closest(selector) {
+      return selector === '[data-drop-folder]' ? this : null;
+    },
+  };
+  const child = { closest: (selector) => row.closest(selector) };
+  const page = { closest: () => null };
+  assert.equal(folderIdFromDropTarget(child), 8);
+  assert.equal(folderIdFromDropTarget(page), null);
+  assert.equal(folderIdFromDropTarget(null), null);
+});
+
+test('upload progress is the share of bytes sent, and a finished body is still saving', () => {
+  const files = [
+    { name: 'a.mp4', size: 100 },
+    { name: 'b.mp4', size: 300 },
+  ];
+  assert.equal(batchPercent(files, 0, 50, 100), 13);
+  assert.equal(batchPercent(files, 1, 150, 300), 63);
+  const firstDone = describeLibraryProgress(files, 0, { loaded: 100, total: 100 });
+  assert.equal(firstDone.phase, 'saving');
+  assert.equal(firstDone.percent, 25);
+  assert.equal(firstDone.index, 1);
+  assert.equal(firstDone.count, 2);
+  const lastDone = describeLibraryProgress(files, 1, { loaded: 300, total: 300 });
+  assert.equal(lastDone.phase, 'saving');
+  assert.equal(lastDone.percent, 100);
+  assert.equal(lastDone.name, 'b.mp4');
+  const sending = describeLibraryProgress(files, 1, { loaded: 0, total: 300 });
+  assert.equal(sending.phase, 'sending');
+  assert.equal(sending.percent, 25);
 });

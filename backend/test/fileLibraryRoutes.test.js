@@ -383,6 +383,110 @@ async function uploadSized(base, size) {
   }
 }
 
+function downloadName(header) {
+  const star = String(header || '').split("filename*=UTF-8''")[1] || '';
+  return decodeURIComponent(star);
+}
+
+test('rename changes the displayed name only and keeps the stored file and share link', async () => {
+  const { server, base, db } = await boot();
+  const original = '690d18eb9a3af6ff474de12347385033.mp4';
+  try {
+    const up = await upload(base, { name: original, bytes: 'video-bytes' });
+    assert.equal(up.status, 201, JSON.stringify(up.data));
+    const before = await db.libraryNode.findUnique({ where: { id: up.data.id } });
+
+    const shareRes = await fetch(`${base}/nodes/${up.data.id}/shares`, {
+      method: 'POST',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: 7 }),
+    });
+    const share = await shareRes.json();
+    assert.equal(shareRes.status, 201);
+
+    const renamed = await fetch(`${base}/nodes/${up.data.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '现场视频' }),
+    });
+    const renamedBody = await renamed.json();
+    assert.equal(renamed.status, 200, JSON.stringify(renamedBody));
+    assert.equal(renamedBody.name, '现场视频.mp4');
+
+    const after = await db.libraryNode.findUnique({ where: { id: up.data.id } });
+    assert.equal(after.storedName, before.storedName);
+    assert.notEqual(after.storedName, null);
+
+    const pub = await fetch(`${base}/shared/${share.token}`);
+    assert.equal(pub.status, 200);
+    assert.equal(downloadName(pub.headers.get('content-disposition')), '现场视频.mp4');
+    assert.equal(await pub.text(), 'video-bytes');
+
+    const direct = await fetch(`${base}/nodes/${up.data.id}/download`, { headers: { Authorization: bearer(1) } });
+    assert.equal(direct.status, 200);
+    assert.equal(downloadName(direct.headers.get('content-disposition')), '现场视频.mp4');
+
+    const other = await upload(base, { name: 'other.mp4', bytes: 'other' });
+    const clash = await fetch(`${base}/nodes/${other.data.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '现场视频.mp4' }),
+    });
+    const clashBody = await clash.json();
+    assert.equal(clash.status, 409);
+    assert.equal(clashBody.code, 'CONFLICT');
+
+    const slash = await fetch(`${base}/nodes/${up.data.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'folder/现场视频.mp4' }),
+    });
+    const slashBody = await slash.json();
+    assert.equal(slash.status, 400);
+    assert.equal(slashBody.code, 'BAD_NAME');
+    const still = await fetch(`${base}/nodes/${up.data.id}`, { headers: { Authorization: bearer(1) } });
+    assert.equal((await still.json()).name, '现场视频.mp4');
+
+    const blank = await fetch(`${base}/nodes/${up.data.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '   ' }),
+    });
+    assert.equal(blank.status, 400);
+    assert.equal((await blank.json()).code, 'BAD_NAME');
+
+    const blocked = await fetch(`${base}/nodes/${up.data.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '现场视频.exe' }),
+    });
+    assert.equal(blocked.status, 400);
+    assert.equal((await blocked.json()).code, 'BAD_TYPE');
+
+    const folder = await fetch(`${base}/folders`, {
+      method: 'POST',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '总图' }),
+    });
+    const folderBody = await folder.json();
+    const folderRenamed = await fetch(`${base}/nodes/${folderBody.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '图纸' }),
+    });
+    assert.equal((await folderRenamed.json()).name, '图纸');
+    const folderSlash = await fetch(`${base}/nodes/${folderBody.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: bearer(1), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '图纸/备份' }),
+    });
+    assert.equal(folderSlash.status, 400);
+    assert.equal((await folderSlash.json()).code, 'BAD_NAME');
+  } finally {
+    server.close();
+  }
+});
+
 test('a file of exactly 60 MB is stored and one byte more is rejected', async () => {
   const store = createMemoryFileStore();
   const { server, base } = await boot({ store });
