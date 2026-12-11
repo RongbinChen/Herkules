@@ -104,6 +104,16 @@ test('the files page is bilingual, truncates long names, and does not force a wi
   assert.match(zh, /max-h-\[70vh\]/);
   assert.match(zh, /overflow-y-auto/);
 
+  const zhError = render(FilesBrowser, FILES_STRINGS, 'zh', { error: FILES_STRINGS.zh.errUpload });
+  assert.match(zhError, /role="alert"/);
+  assert.match(zhError, /上传失败，文件没有保存。请重试。/);
+  const enError = render(FilesBrowser, FILES_STRINGS, 'en', { error: FILES_STRINGS.en.errUpload });
+  assert.match(enError, /role="alert"/);
+  assert.match(enError, /Upload failed\. The file was not saved\. Please try again\./);
+  const busy = render(FilesBrowser, FILES_STRINGS, 'zh', { uploading: true });
+  assert.match(busy, /正在上传/);
+  assert.match(busy, /disabled=""[^>]*>上传</);
+
   const picker = renderToStaticMarkup(createElement(ExpiryPicker, {
     days: 7, onDays: () => {}, t: FILES_STRINGS.zh,
   }));
