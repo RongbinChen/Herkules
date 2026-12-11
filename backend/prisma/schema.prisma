@@ -39,6 +39,9 @@ model User {
   followUpMilestones FollowUpMilestone[] @relation("MilestoneOwner")
   followUpUpdates   FollowUpUpdate[]
   assistantThreads  AssistantThread[]
+  libraryNodes      LibraryNode[]  @relation("LibraryUploader")
+  libraryShares     LibraryShare[] @relation("LibraryShareCreator")
+  libraryStars      LibraryStar[]
 }
 
 // ── Hot projects (internal sales open-projects list, from the WAV template) ──
@@ -889,4 +892,81 @@ model AssistantMessage {
   createdAt     DateTime         @default(now())
 
   @@index([threadId, createdAt])
+}
+
+// ── File library ─────────────────────────────────────────────────────────────
+//
+// A shared library for signed-in staff. Metadata lives here. The bytes do not:
+// they are written to the DGX file-library daemon (see backend/scripts/
+// dgx-file-library.mjs), never into contract-files and never kept on the VPS.
+//
+// Additive on purpose. These are new tables. The User relations above add no
+// columns to "User" — the foreign keys live on the new tables. `prisma db push`
+// creates tables; it does not rewrite contract, visit-report, or customer rows.
+// A schema.prisma diff still stops auto-deploy until that push is done by hand.
+
+enum LibraryKind {
+  FOLDER
+  FILE
+}
+
+model LibraryNode {
+  id        Int         @id @default(autoincrement())
+  kind      LibraryKind
+  // Name shown in the library. Not a path. Siblings are unique via folderKey.
+  name      String
+  // "root" or the parent id as text. A nullable parentId cannot be unique
+  // together with name: Postgres treats each NULL as distinct, so two items
+  // at the root could share a name. folderKey is never null.
+  folderKey String
+  parentId  Int?
+  parent    LibraryNode?  @relation("LibraryChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children  LibraryNode[] @relation("LibraryChildren")
+  // UUID + extension on the DGX. Null for folders. Never taken from the upload
+  // name, so a crafted filename cannot choose where bytes land.
+  storedName   String? @unique
+  mimeType     String?
+  size         Int?
+  uploadedById Int?
+  uploadedBy   User?   @relation("LibraryUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  shares       LibraryShare[]
+  stars        LibraryStar[]
+
+  @@unique([folderKey, name])
+  @@index([parentId])
+  @@index([uploadedById])
+}
+
+// One unguessable download link for one file. Knowing a token downloads that
+// file and nothing else, and only until expiresAt. revokedAt kills the link
+// early; the row stays so share management can show that it existed.
+model LibraryShare {
+  id          Int         @id @default(autoincrement())
+  nodeId      Int
+  node        LibraryNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  token       String      @unique
+  createdById Int?
+  createdBy   User?       @relation("LibraryShareCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
+  // Required on a new table: every link is created with 7, 15, or 30 days.
+  // After this instant the public route returns an expiry message, not the file.
+  expiresAt   DateTime
+  createdAt   DateTime    @default(now())
+
+  @@index([nodeId])
+}
+
+// A star belongs to one person. Starring a drawing does not star it for the
+// whole company.
+model LibraryStar {
+  userId    Int
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodeId    Int
+  node      LibraryNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  createdAt DateTime    @default(now())
+
+  @@id([userId, nodeId])
+  @@index([nodeId])
 }

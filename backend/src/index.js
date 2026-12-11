@@ -19,6 +19,7 @@ import hotProjectsRoutes from './routes/hotProjects.js';
 import followUpsRoutes from './routes/followUps.js';
 import internalGmtRoutes from './routes/internalGmt.js';
 import shareMetaRoutes from './routes/shareMeta.js';
+import { createLibraryRouter } from './routes/library.js';
 
 dotenv.config();
 
@@ -74,6 +75,9 @@ app.use('/api/assistant', assistantRoutes);
 app.use('/api/hotprojects', hotProjectsRoutes);
 app.use('/api/followups', followUpsRoutes);
 app.use('/api/internal/gmt', internalGmtRoutes);
+// File library. Metadata in Postgres; bytes go to the DGX daemon over the
+// reverse tunnel (FILE_LIBRARY_DGX_URL). Not mounted on the contract router.
+app.use('/api/library', createLibraryRouter({ prisma }));
 // Public share pages (SPA shell + per-record OG meta for WeChat link cards)
 app.use(shareMetaRoutes);
 

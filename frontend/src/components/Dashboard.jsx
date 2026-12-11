@@ -117,6 +117,13 @@ const MODULES = [
     badge: 'bg-slate-100 text-slate-600 ring-slate-200',
   },
   {
+    path: '/files',
+    icon: '🗂️',
+    title: 'Files',
+    desc: 'Shared drawings and documents. The files stay on the DGX; a link shares one file.',
+    badge: 'bg-cyan-50 text-cyan-700 ring-cyan-100',
+  },
+  {
     path: '/trips',
     icon: '🗺️',
     title: 'Trips',
