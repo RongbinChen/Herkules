@@ -64,6 +64,7 @@ function render(Browser, strings, lang, extra = {}) {
     onMove: () => {},
     onDelete: () => {},
     onNewFolder: () => {},
+    onRename: () => {},
     onAction: () => {},
     ...extra,
   }));
@@ -122,4 +123,62 @@ test('the files page is bilingual, truncates long names, and does not force a wi
   assert.match(picker, /30 天/);
   assert.match(picker, /flex-wrap/);
   assert.match(picker, /aria-checked="true"/);
+});
+
+test('drag-and-drop is visible, a folder row can be the target, and upload progress names the file', async () => {
+  const { FilesBrowser } = await loadJsxModule(path.join(here, 'FilesPage.jsx'));
+  const { FILES_STRINGS } = await import('../i18n/files.js');
+
+  const en = render(FilesBrowser, FILES_STRINGS, 'en');
+  assert.match(en, /Drag files onto this page/);
+  assert.match(en, /data-drop-folder="8"/);
+  assert.match(en, /disabled=""[^>]*>Rename</);
+  assert.doesNotMatch(en, /whitespace-nowrap/);
+  assert.doesNotMatch(en, /min-w-\[/);
+
+  const zh = render(FilesBrowser, FILES_STRINGS, 'zh');
+  assert.match(zh, /把文件拖到页面上/);
+  assert.match(zh, /disabled=""[^>]*>重命名</);
+
+  const oneFile = render(FilesBrowser, FILES_STRINGS, 'en', { selectedIds: [7] });
+  assert.doesNotMatch(oneFile, /disabled=""[^>]*>Rename</);
+  const oneFolder = render(FilesBrowser, FILES_STRINGS, 'zh', { selectedIds: [8] });
+  assert.doesNotMatch(oneFolder, /disabled=""[^>]*>重命名</);
+
+  const pageDrag = render(FilesBrowser, FILES_STRINGS, 'en', { dropPreview: { over: true, folderId: null } });
+  assert.match(pageDrag, /Drop to upload into this folder/);
+  assert.match(pageDrag, /border-brand-400/);
+  assert.match(pageDrag, /bg-brand-50\/60/);
+
+  const folderDrag = render(FilesBrowser, FILES_STRINGS, 'zh', { dropPreview: { over: true, folderId: 8 } });
+  assert.match(folderDrag, /松开即可上传到「总图」/);
+  assert.match(folderDrag, /ring-inset ring-brand-400/);
+  assert.match(folderDrag, />放到这里</);
+  assert.doesNotMatch(folderDrag, /松开即可上传到当前文件夹/);
+
+  const mid = render(FilesBrowser, FILES_STRINGS, 'en', {
+    uploading: true,
+    uploadProgress: { name: 'clip.mp4', index: 2, count: 3, percent: 42, phase: 'sending', into: null },
+  });
+  assert.match(mid, /role="progressbar"/);
+  assert.match(mid, /aria-valuenow="42"/);
+  assert.match(mid, />42%</);
+  assert.match(mid, /clip\.mp4 · 2 of 3/);
+  assert.match(mid, /Uploading…/);
+
+  const into = render(FilesBrowser, FILES_STRINGS, 'zh', {
+    uploading: true,
+    uploadProgress: { name: 'clip.mp4', index: 1, count: 2, percent: 40, phase: 'saving', into: '总图' },
+  });
+  assert.match(into, /正在保存到「总图」/);
+  assert.match(into, /40% · 正在保存…/);
+  assert.match(into, /clip\.mp4 · 第 1 个，共 2 个/);
+
+  const saving = render(FilesBrowser, FILES_STRINGS, 'zh', {
+    uploading: true,
+    uploadProgress: { name: 'clip.mp4', index: 1, count: 1, percent: 100, phase: 'saving', into: null },
+  });
+  assert.match(saving, /正在保存…文件已发送/);
+  assert.match(saving, />正在保存…</);
+  assert.doesNotMatch(saving, />\s*100%/);
 });

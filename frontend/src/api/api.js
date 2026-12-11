@@ -289,11 +289,11 @@ export const libraryAPI = {
   status: () => api.get('/library/status'),
   list: (parentId) => api.get('/library/nodes', { params: parentId ? { parentId } : {} }),
   createFolder: (data) => api.post('/library/folders', data),
-  upload: (file, parentId) => {
+  upload: (file, parentId, onUploadProgress) => {
     const body = new FormData();
     body.append('file', file);
     if (parentId) body.append('parentId', String(parentId));
-    return api.post('/library/files', body, { timeout: 120000 });
+    return api.post('/library/files', body, { timeout: 120000, onUploadProgress });
   },
   download: (id) => api.get(`/library/nodes/${id}/download`, { responseType: 'blob', timeout: 120000 }),
   rename: (id, name) => api.patch(`/library/nodes/${id}`, { name }),

@@ -7,11 +7,21 @@ import {
   formatBytes,
   isAllowedLibraryFile,
   libraryAcceptAttr,
+  libraryExtname,
   MAX_LIBRARY_BYTES,
   parseNodeId,
+  proposedLibraryName,
   SHARE_DAY_CHOICES,
 } from '../../../shared/fileLibrary.js';
-import { classifyAndCopy, consumePicker, settleUpload } from '../utils/libraryUpload.js';
+import {
+  classifyAndCopy,
+  collectDrop,
+  consumePicker,
+  describeLibraryProgress,
+  folderIdFromDropTarget,
+  isFileDrag,
+  settleUpload,
+} from '../utils/libraryUpload.js';
 
 function fmtTime(iso, lang) {
   if (!iso) return '—';
@@ -321,25 +331,80 @@ function MoveDialog({ ids, t, onClose, onDone, onError }) {
   );
 }
 
-function NameDialog({ title, initial, submitLabel, t, onClose, onSave }) {
+function NameDialog({ title, initial, submitLabel, hint, selectBasename = false, t, onClose, onSave }) {
   const [name, setName] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const boxRef = useRef(null);
+  useEffect(() => {
+    const field = boxRef.current?.querySelector('input');
+    if (!field) return;
+    const dot = field.value.lastIndexOf('.');
+    if (selectBasename && dot > 0) field.setSelectionRange(0, dot);
+  }, [selectBasename]);
   return (
     <DialogFrame title={title} onClose={onClose} closeLabel={t.close}>
       <form
         onSubmit={async (event) => {
           event.preventDefault();
           setBusy(true);
-          try { await onSave(name); } finally { setBusy(false); }
+          setError('');
+          try {
+            const message = await onSave(name);
+            if (message) setError(message);
+          } finally { setBusy(false); }
         }}
       >
-        <Input value={name} onChange={(event) => setName(event.target.value)} autoFocus className="mb-3 min-w-0" aria-label={t.fileName} />
-        <div className="flex flex-wrap gap-2">
+        <div ref={boxRef}>
+          <Input value={name} onChange={(event) => setName(event.target.value)} autoFocus maxLength={180} className="min-w-0" aria-label={t.fileName} />
+        </div>
+        {hint && <p className="mt-2 break-words text-[11px] leading-snug text-slate-500">{hint}</p>}
+        {error && <p role="alert" className="mt-2 break-words text-xs text-brand-700">{error}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
           <Button size="sm" type="submit" disabled={busy || !name.trim()}>{submitLabel || t.save}</Button>
           <Button size="sm" type="button" variant="secondary" onClick={onClose}>{t.cancel}</Button>
         </div>
       </form>
     </DialogFrame>
+  );
+}
+
+function UploadProgress({ t, progress }) {
+  const percent = Math.max(0, Math.min(100, Number(progress?.percent) || 0));
+  const saving = progress?.phase === 'saving';
+  const title = !progress
+    ? t.uploading
+    : saving
+      ? (progress.into ? t.savingInto(progress.into) : t.savingDetail)
+      : (progress.into ? t.uploadingInto(progress.into) : t.uploading);
+  const fileLine = progress?.name
+    ? (progress.count > 1 ? t.uploadFileProgress(progress.name, progress.index, progress.count) : progress.name)
+    : '';
+  const meter = saving ? (percent >= 100 ? t.saving : `${percent}% · ${t.saving}`) : `${percent}%`;
+  return (
+    <div className="mb-3 min-w-0 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2">
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p role="status" className="break-words text-xs font-medium leading-snug text-sky-900">{title}</p>
+          {fileLine && <p className="mt-0.5 truncate text-[11px] text-sky-800" title={progress.name}>{fileLine}</p>}
+        </div>
+        <span className="shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-sky-800">{meter}</span>
+      </div>
+      <div
+        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-sky-100"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={meter}
+        aria-label={title}
+      >
+        <div
+          className={cx('h-full rounded-full bg-sky-500 transition-[width] duration-150 ease-out', saving && 'animate-pulse')}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -389,12 +454,20 @@ export function FilesBrowser({
   onMove,
   onDelete,
   onNewFolder,
+  onRename,
   onAction,
   menuNodeId = null,
   uploading = false,
+  uploadProgress = null,
+  dropPreview = null,
 }) {
-  const [dragOver, setDragOver] = useState(false);
+  const [dragOverLive, setDragOverLive] = useState(false);
+  const [dropFolderLive, setDropFolderLive] = useState(null);
+  const dragDepth = useRef(0);
   const [menuPos, setMenuPos] = useState(null);
+  const dragOver = dropPreview ? Boolean(dropPreview.over) : dragOverLive;
+  const dropFolderId = dropPreview ? (dropPreview.folderId ?? null) : dropFolderLive;
+  const canDrop = status?.reachable !== false && !uploading;
   const selected = new Set(selectedIds);
   const shown = useMemo(() => {
     const q = String(filter || '').trim().toLowerCase();
@@ -405,6 +478,48 @@ export function FilesBrowser({
   const menuNode = nodes.find((node) => node.id === menuNodeId) || null;
   const fileSelected = nodes.some((node) => selected.has(node.id) && node.kind === 'FILE');
   const anySelected = selectedIds.length > 0;
+  const single = selectedIds.length === 1 ? (nodes.find((node) => node.id === selectedIds[0]) || null) : null;
+  const dropFolder = nodes.find((node) => node.id === dropFolderId && node.kind === 'FOLDER') || null;
+
+  function onDragEnter(event) {
+    if (!isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    if (canDrop) setDragOverLive(true);
+  }
+
+  function onDragOver(event) {
+    if (!isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    if (!canDrop) {
+      event.dataTransfer.dropEffect = 'none';
+      return;
+    }
+    event.dataTransfer.dropEffect = 'copy';
+    const folderId = folderIdFromDropTarget(event.target);
+    setDropFolderLive((current) => (current === folderId ? current : folderId));
+  }
+
+  function onDragLeave(event) {
+    if (!isFileDrag(event.dataTransfer)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) {
+      setDragOverLive(false);
+      setDropFolderLive(null);
+    }
+  }
+
+  function onDrop(event) {
+    if (!isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    const folderId = folderIdFromDropTarget(event.target);
+    const collected = collectDrop(event.dataTransfer);
+    setDragOverLive(false);
+    setDropFolderLive(null);
+    if (!canDrop) return;
+    onDropFiles?.(collected, folderId);
+  }
 
   function openMenu(node, event) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -430,7 +545,14 @@ export function FilesBrowser({
   ] : [];
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50">
+    <div
+      data-files-page
+      className={cx('min-h-screen overflow-x-hidden', dragOver ? 'bg-brand-50/60' : 'bg-slate-50')}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <div className="mx-auto min-w-0 max-w-5xl overflow-x-hidden px-3 py-4 sm:px-4 sm:py-6">
         <div className="mb-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
@@ -461,20 +583,20 @@ export function FilesBrowser({
         {status?.configured && status.reachable === false && (
           <p role="status" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-snug text-amber-800">{t.offline}</p>
         )}
-        {uploading && !error && (
-          <p role="status" className="mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">{t.uploading}</p>
-        )}
-        {error && <p role="alert" className="mb-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">{error}</p>}
+        {uploading && !error && <UploadProgress t={t} progress={uploadProgress} />}
+        {error && <p role="alert" className="mb-3 break-words rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">{error}</p>}
 
-        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1.5">
           <ToolbarButton primary onClick={onUploadClick} disabled={status?.reachable === false || uploading}>{t.upload}</ToolbarButton>
           <ToolbarButton disabled={!fileSelected} onClick={onDownload}>{t.download}</ToolbarButton>
           <ToolbarButton disabled={!fileSelected} onClick={onShare}>{t.share}</ToolbarButton>
           <ToolbarButton disabled={!anySelected} onClick={onMove}>{t.move}</ToolbarButton>
+          <ToolbarButton disabled={!single || uploading} onClick={() => onRename?.(single)}>{t.rename}</ToolbarButton>
           <ToolbarButton disabled={!anySelected} onClick={onDelete}>{t.delete}</ToolbarButton>
           <ToolbarButton onClick={onNewFolder}>{t.newFolder}</ToolbarButton>
           {anySelected && <span className="text-[11px] text-slate-400">{t.selected(selectedIds.length)}</span>}
         </div>
+        <p className="mb-2 min-w-0 break-words text-[11px] leading-snug text-slate-500">{t.dropHint}</p>
 
         <nav className="mb-2 flex min-w-0 items-center gap-1 overflow-hidden text-xs text-slate-500" aria-label={t.root}>
           <button type="button" className="shrink-0 font-semibold text-brand-700" onClick={() => onCrumb(null)}>{t.root}</button>
@@ -495,19 +617,17 @@ export function FilesBrowser({
           className="mb-2 min-w-0"
         />
 
+        {dragOver && (
+          <p className="mb-2 min-w-0 break-words rounded-xl border border-dashed border-brand-300 bg-white px-3 py-1.5 text-center text-xs font-semibold leading-snug text-brand-800">
+            {dropFolder ? t.dropReleaseInto(dropFolder.name) : t.drop}
+          </p>
+        )}
+
         <div
           className={cx(
             'min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm',
-            dragOver ? 'border-brand-400 ring-2 ring-brand-100' : 'border-slate-200',
+            dragOver && !dropFolder ? 'border-brand-400 bg-brand-50/80 ring-2 ring-brand-100' : 'border-slate-200',
           )}
-          onDragEnter={(event) => { event.preventDefault(); setDragOver(true); }}
-          onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragOver(false);
-            onDropFiles?.([...event.dataTransfer.files]);
-          }}
         >
           <div className="flex min-w-0 items-center gap-2 border-b border-slate-100 px-2 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400 sm:px-3">
             <input
@@ -529,7 +649,15 @@ export function FilesBrowser({
           )}
           <ul>
             {shown.map((node) => (
-              <li key={node.id} className={cx('flex min-w-0 items-center gap-2 border-b border-slate-100 px-2 py-2 last:border-b-0 sm:px-3', selected.has(node.id) && 'bg-sky-50')}>
+              <li
+                key={node.id}
+                data-drop-folder={node.kind === 'FOLDER' ? String(node.id) : undefined}
+                className={cx(
+                  'flex min-w-0 items-center gap-2 border-b border-slate-100 px-2 py-2 last:border-b-0 sm:px-3',
+                  selected.has(node.id) && dropFolderId !== node.id && 'bg-sky-50',
+                  node.kind === 'FOLDER' && dropFolderId === node.id && 'bg-brand-50 ring-2 ring-inset ring-brand-400',
+                )}
+              >
                 <input
                   type="checkbox"
                   className="h-4 w-4 shrink-0"
@@ -550,6 +678,9 @@ export function FilesBrowser({
                     </span>
                   </span>
                 </button>
+                {node.kind === 'FOLDER' && dropFolderId === node.id && (
+                  <span className="max-w-20 shrink-0 truncate text-[11px] font-semibold text-brand-700">{t.dropHere}</span>
+                )}
                 {node.starred && <span className="shrink-0 text-xs text-amber-500" aria-hidden="true">★</span>}
                 <span className="hidden w-16 shrink-0 truncate text-right text-xs text-slate-500 sm:block">{node.kind === 'FILE' ? formatBytes(node.size) : ''}</span>
                 <span className="hidden w-28 shrink-0 truncate text-right text-xs text-slate-500 md:block">{node.uploadedBy?.name || ''}</span>
@@ -567,7 +698,6 @@ export function FilesBrowser({
               </li>
             ))}
           </ul>
-          {dragOver && <p className="border-t border-brand-100 px-3 py-2 text-center text-xs text-brand-700">{t.drop}</p>}
         </div>
       </div>
 
@@ -621,6 +751,7 @@ export default function FilesPage() {
   const fileRef = useRef(null);
   const uploadLock = useRef(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
 
   function goFolder(id) {
     const next = new URLSearchParams(params);
@@ -687,23 +818,26 @@ export default function FilesPage() {
     messages: { type: t.errType, size: t.errSize, read: t.errRead },
   });
 
-  async function uploadFiles(fileList, pickerInput = null) {
+  async function runUpload({ files, pickerInput = null, targetId, extraFailures = [] }) {
     // One Open click must not start two uploads. A second change event in the
     // same turn finds the lock already set and does not start another request.
     if (uploadLock.current) return;
-    const incoming = [...(fileList || [])];
-    if (!incoming.length) return;
+    const incoming = [...(files || [])];
+    if (!incoming.length && !extraFailures.length) return;
     uploadLock.current = true;
-    const failures = [];
+    const failures = [...extraFailures];
     let copies = [];
+    const into = targetId === parentId
+      ? null
+      : (listing.nodes.find((node) => node.id === targetId)?.name || null);
     try {
-      // Copy while the input still points at the chosen files. No setState
+      // Copy while a picker input still points at the chosen files. No setState
       // before this: a render must not run until the bytes are in memory.
       if (pickerInput) {
         const picked = await consumePicker(pickerInput, copyOptions());
         copies = picked.copies;
         failures.push(...picked.failures);
-      } else {
+      } else if (incoming.length) {
         const dropped = await classifyAndCopy(incoming, copyOptions());
         copies = dropped.copies;
         failures.push(...dropped.failures);
@@ -711,9 +845,23 @@ export default function FilesPage() {
       if (copies.length) {
         setUploading(true);
         setError('');
-        for (const file of copies) {
+        const report = (index, event) => {
+          const next = { ...describeLibraryProgress(copies, index, event), into };
+          setUploadProgress((current) => (
+            current
+            && current.percent === next.percent
+            && current.phase === next.phase
+            && current.index === next.index
+            && current.into === next.into
+              ? current
+              : next
+          ));
+        };
+        for (let index = 0; index < copies.length; index += 1) {
+          const file = copies[index];
+          report(index, { loaded: 0, total: file.size || 0 });
           try {
-            await libraryAPI.upload(file, parentId);
+            await libraryAPI.upload(file, targetId, (event) => report(index, event));
           } catch (err) {
             failures.push(libraryErrorText(err, t, { upload: true }));
           }
@@ -728,7 +876,22 @@ export default function FilesPage() {
     } finally {
       uploadLock.current = false;
       setUploading(false);
+      setUploadProgress(null);
     }
+  }
+
+  function uploadFiles(fileList, pickerInput = null) {
+    return runUpload({ files: fileList, pickerInput, targetId: parentId });
+  }
+
+  function uploadDropped(collected, targetId) {
+    const droppedFiles = collected?.files || [];
+    const extraFailures = collected?.directories?.length ? [t.errFolderDrop] : [];
+    if (!droppedFiles.length && !extraFailures.length) {
+      setError(t.errDropEmpty);
+      return undefined;
+    }
+    return runUpload({ files: droppedFiles, targetId, extraFailures });
   }
 
   async function downloadNodes(nodes) {
@@ -859,7 +1022,9 @@ export default function FilesPage() {
         onCrumb={goFolder}
         onUploadClick={() => fileRef.current?.click()}
         uploading={uploading}
-        onDropFiles={uploadFiles}
+        uploadProgress={uploadProgress}
+        onDropFiles={(collected, folderId) => uploadDropped(collected, folderId == null ? parentId : folderId)}
+        onRename={(node) => setDialog({ type: 'rename', node })}
         onDownload={() => downloadNodes(selectedNodes)}
         onShare={() => shareSelected(selectedNodes)}
         onMove={() => selectedNodes.length && setDialog({ type: 'move', ids: selectedNodes.map((node) => node.id) })}
@@ -884,16 +1049,23 @@ export default function FilesPage() {
         <NameDialog
           title={t.rename}
           initial={dialog.node.name}
+          hint={libraryExtname(dialog.node.name) && dialog.node.kind === 'FILE'
+            ? t.renameExt(libraryExtname(dialog.node.name))
+            : t.renameHint}
+          selectBasename={dialog.node.kind === 'FILE'}
           t={t}
           onClose={() => setDialog(null)}
           onSave={async (name) => {
+            const proposed = proposedLibraryName(dialog.node, name);
+            if (!proposed.ok) return proposed.code === 'PATH' ? t.errPath : t.errName;
             try {
-              await libraryAPI.rename(dialog.node.id, name);
-              setDialog(null);
-              await reload();
+              await libraryAPI.rename(dialog.node.id, proposed.name);
             } catch (err) {
-              setError(libraryErrorText(err, t));
+              return libraryErrorText(err, t);
             }
+            setDialog(null);
+            await reload();
+            return '';
           }}
         />
       )}
@@ -907,11 +1079,12 @@ export default function FilesPage() {
           onSave={async (name) => {
             try {
               await libraryAPI.createFolder({ name, parentId });
-              setDialog(null);
-              await reload();
             } catch (err) {
-              setError(libraryErrorText(err, t));
+              return libraryErrorText(err, t);
             }
+            setDialog(null);
+            await reload();
+            return '';
           }}
         />
       )}
