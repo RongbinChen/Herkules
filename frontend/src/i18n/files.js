@@ -70,6 +70,9 @@ export const FILES_STRINGS = {
     confirmDelete: (n) => (n === 1 ? 'Delete this item?' : `Delete ${n} items?`),
     foldersSkipped: 'Folders are not downloaded. Open a folder, or share a file.',
     errGeneric: 'Something went wrong. Please retry.',
+    errUpload: 'Upload failed. The file was not saved. Please try again.',
+    errRead: 'Could not read that file, so it was not saved. Close anything that is using it, then choose it again.',
+    uploading: 'Uploading… The file will appear in this folder when it finishes.',
     errOffline: 'File storage is offline.',
     errUnconfigured: 'File storage is not configured.',
     errType: 'This file type is not accepted.',
@@ -139,6 +142,9 @@ export const FILES_STRINGS = {
     confirmDelete: (n) => (n === 1 ? '删除这一项？' : `删除这 ${n} 项？`),
     foldersSkipped: '文件夹不能直接下载。请进入文件夹，或分享单个文件。',
     errGeneric: '出了点问题，请重试。',
+    errUpload: '上传失败，文件没有保存。请重试。',
+    errRead: '这个文件读不出来，所以没有保存。请关掉正在占用它的程序，然后重新选择。',
+    uploading: '正在上传…完成后会显示在当前文件夹里。',
     errOffline: '文件存储不在线。',
     errUnconfigured: '文件存储未配置。',
     errType: '不接受这种文件类型。',
@@ -167,8 +173,12 @@ const CODE_TO_KEY = {
   BAD_EXPIRY: 'errExpiry',
 };
 
-export function libraryErrorText(err, t) {
+export function libraryErrorText(err, t, options = {}) {
   const code = err?.response?.data?.code;
   const key = CODE_TO_KEY[code];
-  return (key && t[key]) || t.errGeneric;
+  if (key && t[key]) return t[key];
+  // A cancelled upload has no response body. Only the upload action should
+  // say "not saved" — a failed folder listing is a different problem.
+  if (options.upload && !err?.response) return t.errUpload;
+  return t.errGeneric;
 }

@@ -11,6 +11,7 @@ import {
   parseNodeId,
   SHARE_DAY_CHOICES,
 } from '../../../shared/fileLibrary.js';
+import { classifyAndCopy, consumePicker, settleUpload } from '../utils/libraryUpload.js';
 
 function fmtTime(iso, lang) {
   if (!iso) return '—';
@@ -390,6 +391,7 @@ export function FilesBrowser({
   onNewFolder,
   onAction,
   menuNodeId = null,
+  uploading = false,
 }) {
   const [dragOver, setDragOver] = useState(false);
   const [menuPos, setMenuPos] = useState(null);
@@ -459,10 +461,13 @@ export function FilesBrowser({
         {status?.configured && status.reachable === false && (
           <p role="status" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-snug text-amber-800">{t.offline}</p>
         )}
+        {uploading && !error && (
+          <p role="status" className="mb-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-800">{t.uploading}</p>
+        )}
         {error && <p role="alert" className="mb-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">{error}</p>}
 
         <div className="mb-2 flex min-w-0 flex-wrap items-center gap-1.5">
-          <ToolbarButton primary onClick={onUploadClick} disabled={status?.reachable === false}>{t.upload}</ToolbarButton>
+          <ToolbarButton primary onClick={onUploadClick} disabled={status?.reachable === false || uploading}>{t.upload}</ToolbarButton>
           <ToolbarButton disabled={!fileSelected} onClick={onDownload}>{t.download}</ToolbarButton>
           <ToolbarButton disabled={!fileSelected} onClick={onShare}>{t.share}</ToolbarButton>
           <ToolbarButton disabled={!anySelected} onClick={onMove}>{t.move}</ToolbarButton>
@@ -614,6 +619,8 @@ export default function FilesPage() {
   const [menuNodeId, setMenuNodeId] = useState(null);
   const [dialog, setDialog] = useState(null);
   const fileRef = useRef(null);
+  const uploadLock = useRef(false);
+  const [uploading, setUploading] = useState(false);
 
   function goFolder(id) {
     const next = new URLSearchParams(params);
@@ -625,19 +632,21 @@ export default function FilesPage() {
     setFilter('');
   }
 
-  async function reload() {
+  async function reload({ keepError = false } = {}) {
     if (parentId === undefined) {
       setError(t.errMissing);
       setLoading(false);
-      return;
+      return false;
     }
     setLoading(true);
     try {
       const { data } = await libraryAPI.list(parentId);
       setListing({ breadcrumb: data.breadcrumb || [], nodes: data.nodes || [] });
-      setError('');
+      if (!keepError) setError('');
+      return true;
     } catch (err) {
       setError(libraryErrorText(err, t));
+      return false;
     } finally {
       setLoading(false);
     }
@@ -672,26 +681,54 @@ export default function FilesPage() {
 
   const selectedNodes = listing.nodes.filter((node) => selectedIds.includes(node.id));
 
-  async function uploadFiles(fileList) {
-    const files = [...fileList];
-    if (!files.length) return;
-    setError('');
-    for (const file of files) {
-      if (!isAllowedLibraryFile(file.name)) {
-        setError(t.errType);
-        continue;
+  const copyOptions = () => ({
+    maxBytes: MAX_LIBRARY_BYTES,
+    isAllowed: isAllowedLibraryFile,
+    messages: { type: t.errType, size: t.errSize, read: t.errRead },
+  });
+
+  async function uploadFiles(fileList, pickerInput = null) {
+    // One Open click must not start two uploads. A second change event in the
+    // same turn finds the lock already set and does not start another request.
+    if (uploadLock.current) return;
+    const incoming = [...(fileList || [])];
+    if (!incoming.length) return;
+    uploadLock.current = true;
+    const failures = [];
+    let copies = [];
+    try {
+      // Copy while the input still points at the chosen files. No setState
+      // before this: a render must not run until the bytes are in memory.
+      if (pickerInput) {
+        const picked = await consumePicker(pickerInput, copyOptions());
+        copies = picked.copies;
+        failures.push(...picked.failures);
+      } else {
+        const dropped = await classifyAndCopy(incoming, copyOptions());
+        copies = dropped.copies;
+        failures.push(...dropped.failures);
       }
-      if (file.size > MAX_LIBRARY_BYTES) {
-        setError(t.errSize);
-        continue;
+      if (copies.length) {
+        setUploading(true);
+        setError('');
+        for (const file of copies) {
+          try {
+            await libraryAPI.upload(file, parentId);
+          } catch (err) {
+            failures.push(libraryErrorText(err, t, { upload: true }));
+          }
+        }
       }
-      try {
-        await libraryAPI.upload(file, parentId);
-      } catch (err) {
-        setError(libraryErrorText(err, t));
-      }
+      const message = await settleUpload({
+        failures,
+        didUpload: copies.length > 0,
+        reload: () => reload({ keepError: true }),
+      });
+      if (message !== null) setError(message);
+    } finally {
+      uploadLock.current = false;
+      setUploading(false);
     }
-    await reload();
   }
 
   async function downloadNodes(nodes) {
@@ -796,8 +833,11 @@ export default function FilesPage() {
         accept={libraryAcceptAttr()}
         className="hidden"
         onChange={(event) => {
-          uploadFiles(event.target.files || []);
-          event.target.value = '';
+          const input = event.currentTarget;
+          if (!input.files?.length) return;
+          // Copy the bytes, then clear the input. The request sends a memory
+          // file, so a later change to the disk timestamp cannot abort it.
+          void uploadFiles(input.files, input);
         }}
       />
       <FilesBrowser
@@ -818,6 +858,7 @@ export default function FilesPage() {
         onOpenFolder={goFolder}
         onCrumb={goFolder}
         onUploadClick={() => fileRef.current?.click()}
+        uploading={uploading}
         onDropFiles={uploadFiles}
         onDownload={() => downloadNodes(selectedNodes)}
         onShare={() => shareSelected(selectedNodes)}
