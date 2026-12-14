@@ -245,8 +245,11 @@ test('a job stays with the user who started it and does not reveal amounts', asy
   assert.equal(job.downloads.docx, true);
   assert.equal(job.files.earlier.contractNo, 'HT-A-260101-001');
   assert.equal(JSON.stringify(job).includes('EUR'), false);
-  assert.equal(await getCompareJob({ id: started.id, userId: 8, team: 'WRC', env }), null);
-  assert.equal(await getCompareJob({ id: started.id, userId: 7, team: 'HRC', env }), null);
+  assert.equal(await getCompareJob({ id: started.id, userId: 8, env }), null);
+  // Team is not a second gate. The person who uploaded the files can read the
+  // report without a contract PIN, including when an old caller still passes one.
+  const sameUser = await getCompareJob({ id: started.id, userId: 7, team: 'HRC', env });
+  assert.equal(sameUser.status, 'done');
 });
 
 test('markdown renderer keeps a Chinese quotation', () => {

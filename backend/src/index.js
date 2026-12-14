@@ -20,6 +20,7 @@ import followUpsRoutes from './routes/followUps.js';
 import internalGmtRoutes from './routes/internalGmt.js';
 import shareMetaRoutes from './routes/shareMeta.js';
 import { createLibraryRouter } from './routes/library.js';
+import { createCompareRouter } from './routes/contractCompare.js';
 
 dotenv.config();
 
@@ -78,6 +79,10 @@ app.use('/api/internal/gmt', internalGmtRoutes);
 // File library. Metadata in Postgres; bytes go to the DGX daemon over the
 // reverse tunnel (FILE_LIBRARY_DGX_URL). Not mounted on the contract router.
 app.use('/api/library', createLibraryRouter({ prisma }));
+// Contract comparison. Signed-in users only — the same login as the rest of
+// the app. It does not use the contract team PIN, and it is not on the
+// contracts router, so unlocking a team is not required to compare two files.
+app.use('/api/contract-compare', createCompareRouter());
 // Public share pages (SPA shell + per-record OG meta for WeChat link cards)
 app.use(shareMetaRoutes);
 

@@ -1,4 +1,4 @@
-// Compare-panel copy. Its own key, same idea as the files page: switching
+// Compare-page copy. Its own key, same idea as the files page: switching
 // here does not change visit reports or the file library. When the user has
 // not chosen yet, follow a language they already picked elsewhere.
 import { useState } from 'react';
@@ -26,14 +26,17 @@ export function useContractsLang() {
 
 export const COMPARE_STRINGS = {
   en: {
+    eyebrow: 'Comparison',
     title: 'Compare contracts',
     subtitle: 'Two versions, Word or PDF, in either order. The report stays in English and keeps Chinese quotations.',
-    open: 'Compare',
-    close: 'Close',
+    dashboard: 'Dashboard',
     fileA: 'Contract A',
     fileB: 'Contract B',
-    choose: 'Choose file',
-    hint: 'DOCX or PDF',
+    dropIdle: 'Drop a DOCX or PDF here, or choose a file',
+    dropActive: 'Drop to use this file',
+    replaceHint: 'Drop another file to replace it, or choose a file',
+    dropEmpty: 'Nothing usable was dropped.',
+    dropKept: (count, name) => `${count} files dropped — kept “${name}”.`,
     start: 'Start comparison',
     starting: 'Starting…',
     newComparison: 'New comparison',
@@ -56,18 +59,22 @@ export const COMPARE_STRINGS = {
     pdfFailed: 'The Word file is ready. The PDF export did not finish.',
     needBoth: 'Choose two contracts first.',
     typeError: 'Only DOCX and PDF files can be compared.',
+    readError: 'That file could not be read. Choose it again.',
     comments: 'Word comments',
     vs: 'vs',
   },
   zh: {
+    eyebrow: '比对',
     title: '合同比较',
     subtitle: '上传两个版本，Word 或 PDF 都可以，顺序不限。报告为英文，中文原文照录。',
-    open: '比较',
-    close: '收起',
+    dashboard: '首页',
     fileA: '合同 A',
     fileB: '合同 B',
-    choose: '选择文件',
-    hint: 'DOCX 或 PDF',
+    dropIdle: '把 DOCX 或 PDF 拖到这里，或点击选择',
+    dropActive: '松开即可选用',
+    replaceHint: '再拖一个文件即可替换，或点击选择',
+    dropEmpty: '没有拖入可用的文件。',
+    dropKept: (count, name) => `拖入了 ${count} 个文件，已保留「${name}」。`,
     start: '开始比较',
     starting: '正在开始…',
     newComparison: '重新比较',
@@ -90,6 +97,7 @@ export const COMPARE_STRINGS = {
     pdfFailed: 'Word 已生成。PDF 导出没有完成。',
     needBoth: '请先选择两份合同。',
     typeError: '只能比较 DOCX 和 PDF。',
+    readError: '这个文件读不出来。请再选一次。',
     comments: 'Word 批注',
     vs: '对比',
   },
