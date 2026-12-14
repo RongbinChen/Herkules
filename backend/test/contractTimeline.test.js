@@ -6,7 +6,8 @@ import {
   commercialClausesFromText, commercialReadingIncomplete, detectDeliveryStart,
   effectiveMilestoneZh, executionClausesFromText, hasConcreteTiming, isIsoDate,
   lcClausesFromText, parseDate, parseTimelineAnswer, parseTiming, planAnchorShift,
-  planMilestoneApply, projectTimeline, readEffectiveBasis, redactMoney,
+  planMilestoneApply, planSigningDateFill, projectTimeline, proposalsFromContractText,
+  readEffectiveBasis, redactMoney,
   redactProposalNotes, resolveTimeline, timelineFromSummary, timelineKindsFor, timelinePrompt,
 } from '../src/services/contractTimelineFormat.js';
 import { orderIdsMatch, selectOpenOrders } from '../src/services/openOrders.js';
@@ -432,6 +433,23 @@ test('timeline kinds stay aligned with the catalogue and the schema', () => {
   const block = schema.split('enum MilestoneKind')[1].split('}')[0];
   const enumKinds = [...block.matchAll(/^\s*([A-Z_]+)\b/gm)].map((m) => m[1]);
   assert.deepEqual(TIMELINE_KINDS, enumKinds);
+});
+
+test('linking contracts fills signing dates from text already on file', () => {
+  const src = readFileSync(new URL('../src/routes/followUps.js', import.meta.url), 'utf8');
+  const putAt = src.indexOf("router.put('/:id/contracts'");
+  const nextAt = src.indexOf('router.post', putAt);
+  const handler = src.slice(putAt, nextAt);
+  assert.match(handler, /fillSigningDatesFromContracts/);
+  assert.doesNotMatch(handler, /suggestTimelineForFiles|summariseContractFile|askDgx/);
+
+  const service = readFileSync(new URL('../src/services/contractTimeline.js', import.meta.url), 'utf8');
+  const fillAt = service.indexOf('export async function fillSigningDatesFromContracts');
+  const fill = service.slice(fillAt, fillAt + 1600);
+  assert.match(fill, /proposalsFromContractText/);
+  assert.match(fill, /planSigningDateFill/);
+  assert.match(fill, /commitMilestoneActions/);
+  assert.doesNotMatch(fill, /suggestTimelineForFiles|summariseContractFile|timelineFromDgx|askDgx/);
 });
 
 test('open-orders is registered before the :id route', () => {
@@ -959,5 +977,188 @@ test('the effective-date name mentions the down payment only when that contract 
   }]);
   assert.equal(fromSigning.deliveryStart, 'SIGNED');
   assert.equal(fromSigning.zh, '合同生效');
+});
+
+// Qingdao Haixi commercial contract: page 1 dates the document, and clause 27.7
+// makes it effective on that signing. A deposit mentioned elsewhere is not
+// the effectiveness rule.
+const HAIXI_PAGE = [
+  'DATE(日期): 2026-9-1',
+  '定金到账后支付余款。',
+  '27.7 The Contract shall become effective upon the date of its signing by the authorized representatives of three parties.',
+  '本合同自三方授权代表签字盖章之日起开始生效。',
+].join('\n');
+
+function haixiProposals({ pageText = HAIXI_PAGE, summarySigned = null, technicalText = '', today = '2026-12-14' } = {}) {
+  const files = [{
+    id: 1,
+    docType: 'COMMERCIAL',
+    filename: 'contract (signed).pdf',
+    summary: summarySigned ? { fields: fields({ signedDate: summarySigned }) } : null,
+    pageText,
+  }];
+  if (technicalText) {
+    files.push({
+      id: 2,
+      docType: 'TECHNICAL',
+      filename: 'Technical agreement (signed version).pdf',
+      pageText: technicalText,
+    });
+  }
+  return proposalsFromContractText(files, { today });
+}
+
+test('Qingdao Haixi wording fills contract signed and contract effective from the signing date', () => {
+  const phrases = [
+    'The Contract shall become effective upon the date of its signing by the authorized representatives of three parties.',
+    '本合同自三方授权代表签字盖章之日起开始生效。',
+    'The contract is effective upon signing.',
+    'effective on the date of its signing',
+    'The contract takes effect as of the date of signature.',
+    'come into effective after being signed by both parties',
+    '本合同自双方授权代表签字之日起开始生效。',
+    '合同经双方签字盖章后生效。',
+    '自签订之日起生效',
+    '签署之日生效',
+  ];
+  for (const phrase of phrases) {
+    const { proposals } = haixiProposals({ pageText: `DATE(日期): 2026-9-1\n${phrase}` });
+    const got = byKind(proposals);
+    assert.equal(got.CONTRACT_SIGNED?.dueDate, '2026-09-01', phrase);
+    assert.equal(got.CONTRACT_EFFECTIVE?.dueDate, '2026-09-01', phrase);
+    assert.equal(got.CONTRACT_EFFECTIVE?.done, false, phrase);
+  }
+
+  const { proposals } = haixiProposals({ summarySigned: '2026-9-1' });
+  const got = byKind(proposals);
+  assert.equal(got.CONTRACT_SIGNED.dueDate, '2026-09-01');
+  assert.equal(got.CONTRACT_EFFECTIVE.dueDate, '2026-09-01');
+  assert.equal(got.CONTRACT_EFFECTIVE.notes, 'Effective on signing');
+  // A past signature is already done when Apply creates it. Effectiveness is not.
+  assert.equal(got.CONTRACT_SIGNED.done, true);
+  assert.equal(got.CONTRACT_EFFECTIVE.done, false);
+
+  const fromSummaryOnly = haixiProposals({
+    pageText: 'The Contract shall become effective upon the date of its signing by the authorized representatives of three parties.\n本合同自三方授权代表签字盖章之日起开始生效。',
+    summarySigned: '2026-9-1',
+  });
+  assert.equal(byKind(fromSummaryOnly.proposals).CONTRACT_SIGNED.dueDate, '2026-09-01');
+  assert.equal(byKind(fromSummaryOnly.proposals).CONTRACT_EFFECTIVE.dueDate, '2026-09-01');
+
+  const technicalFirst = proposalsFromContractText([
+    { id: 2, docType: 'TECHNICAL', pageText: 'DATE(日期): 2026-8-1' },
+    { id: 1, docType: 'COMMERCIAL', pageText: HAIXI_PAGE },
+  ], { today: '2026-12-14' });
+  assert.equal(byKind(technicalFirst.proposals).CONTRACT_SIGNED.dueDate, '2026-09-01');
+  assert.equal(byKind(technicalFirst.proposals).CONTRACT_EFFECTIVE.dueDate, '2026-09-01');
+});
+
+test('linking contracts fills empty signing dates and leaves a typed date alone', () => {
+  const { proposals } = haixiProposals();
+  const fresh = planSigningDateFill([], proposals);
+  const signed = fresh.find((a) => a.kind === 'CONTRACT_SIGNED');
+  const effective = fresh.find((a) => a.kind === 'CONTRACT_EFFECTIVE');
+  assert.equal(signed.action, 'create');
+  assert.equal(signed.data.dueDate, '2026-09-01');
+  assert.equal(signed.data.done, true);
+  assert.equal(effective.action, 'create');
+  assert.equal(effective.data.dueDate, '2026-09-01');
+  assert.equal(effective.data.done, undefined);
+  assert.equal(fresh.some((a) => a.kind !== 'CONTRACT_SIGNED' && a.kind !== 'CONTRACT_EFFECTIVE'), false);
+
+  const withOther = planSigningDateFill([], [
+    ...proposals,
+    { kind: 'SHIPMENT', dueDate: '2027-09-01', notes: '12 months after signing' },
+    { kind: 'PAYMENT_DOWN', dueDate: '2026-09-15', notes: 'advance' },
+  ]);
+  assert.equal(withOther.some((a) => a.kind === 'SHIPMENT' || a.kind === 'PAYMENT_DOWN'), false);
+
+  const kept = planSigningDateFill([
+    { kind: 'CONTRACT_SIGNED', dueDate: '2026-08-20', doneAt: null, notes: 'typed' },
+    { kind: 'CONTRACT_EFFECTIVE', dueDate: '2026-08-21', doneAt: null },
+  ], proposals);
+  assert.equal(kept.find((a) => a.kind === 'CONTRACT_SIGNED').action, 'skip');
+  assert.equal(kept.find((a) => a.kind === 'CONTRACT_SIGNED').reason, 'filled');
+  assert.equal(kept.find((a) => a.kind === 'CONTRACT_EFFECTIVE').action, 'skip');
+  assert.equal(kept.find((a) => a.kind === 'CONTRACT_EFFECTIVE').reason, 'filled');
+  assert.equal(kept.some((a) => a.action === 'update' || a.action === 'create'), false);
+
+  const oneEmpty = planSigningDateFill([
+    { kind: 'CONTRACT_SIGNED', dueDate: '2026-08-20', doneAt: new Date('2026-08-20'), notes: 'typed' },
+    { kind: 'CONTRACT_EFFECTIVE', dueDate: null, doneAt: null, notes: 'keep this note' },
+  ], proposals);
+  assert.equal(oneEmpty.find((a) => a.kind === 'CONTRACT_SIGNED').action, 'skip');
+  const fillEffective = oneEmpty.find((a) => a.kind === 'CONTRACT_EFFECTIVE');
+  assert.equal(fillEffective.action, 'update');
+  assert.equal(fillEffective.data.dueDate, '2026-09-01');
+  assert.equal(fillEffective.data.notes, undefined);
+  assert.equal(fillEffective.data.done, undefined);
+
+  const tickedWithoutDate = planSigningDateFill([
+    { kind: 'CONTRACT_SIGNED', dueDate: null, doneAt: new Date('2026-09-01') },
+  ], proposals);
+  assert.equal(tickedWithoutDate.find((a) => a.kind === 'CONTRACT_SIGNED').action, 'skip');
+});
+
+test('a contract that does not state a signing date or an on-signing rule does not invent one', () => {
+  const silent = proposalsFromContractText([
+    { id: 1, docType: 'COMMERCIAL', pageText: 'The seller shall deliver the machine within 12 months.' },
+  ], { today: '2026-12-14' });
+  const silentPlan = planSigningDateFill([], silent.proposals);
+  assert.equal(silentPlan.some((a) => a.action === 'create' || a.action === 'update'), false);
+
+  const ruleOnly = proposalsFromContractText([
+    {
+      id: 1,
+      docType: 'COMMERCIAL',
+      pageText: 'The Contract shall become effective upon the date of its signing by the authorized representatives of three parties.',
+    },
+  ], { today: '2026-12-14' });
+  assert.equal(byKind(ruleOnly.proposals).CONTRACT_EFFECTIVE.dueDate, null);
+  assert.equal(planSigningDateFill([], ruleOnly.proposals).some((a) => a.action !== 'skip'), false);
+
+  const delayed = proposalsFromContractText([
+    {
+      id: 1,
+      docType: 'COMMERCIAL',
+      summary: { fields: fields({ signedDate: '2026-9-1' }) },
+      pageText: 'The contract becomes effective 30 days after signing.',
+    },
+  ], { today: '2026-12-14' });
+  assert.notEqual(byKind(delayed.proposals).CONTRACT_EFFECTIVE?.dueDate, '2026-09-01');
+  const delayedPlan = planSigningDateFill([], delayed.proposals);
+  assert.equal(delayedPlan.find((a) => a.kind === 'CONTRACT_SIGNED').data.dueDate, '2026-09-01');
+  assert.equal(delayedPlan.find((a) => a.kind === 'CONTRACT_EFFECTIVE'), undefined);
+
+  const warranty = proposalsFromContractText([
+    {
+      id: 1,
+      docType: 'COMMERCIAL',
+      summary: { fields: fields({ signedDate: '2026-9-1' }) },
+      pageText: 'The warranty is effective upon the date of signing the acceptance certificate.',
+    },
+  ], { today: '2026-12-14' });
+  assert.equal(byKind(warranty.proposals).CONTRACT_EFFECTIVE, undefined);
+
+  const trap = commercialClausesFromText(
+    'Warranty: 12 months from the date of signing the acceptance certificate, by 30 March 2027.',
+  );
+  assert.equal(trap.clauses.find((c) => c.kind === 'CONTRACT_SIGNED'), undefined);
+
+  const labeled = commercialClausesFromText('签订日期：2026年9月1日');
+  assert.equal(labeled.clauses.find((c) => c.kind === 'CONTRACT_SIGNED').absolute, '2026-09-01');
+  const fullwidth = commercialClausesFromText('DATE（日期）：2026-9-1');
+  assert.equal(fullwidth.clauses.find((c) => c.kind === 'CONTRACT_SIGNED').absolute, '2026-09-01');
+  const signedOn = commercialClausesFromText('Date of signature: 1 September 2026');
+  assert.equal(signedOn.clauses.find((c) => c.kind === 'CONTRACT_SIGNED').absolute, '2026-09-01');
+
+  const deposit = timelineFromSummary(fields({
+    signedDate: '2026-09-01',
+    payment: '定金到账后发货',
+    delivery: '3 months after receipt of the down payment.',
+  }));
+  assert.equal(deposit.find((c) => c.kind === 'CONTRACT_EFFECTIVE').anchor, 'PAYMENT_DOWN');
+  const depositResolved = byKind(resolveTimeline(deposit, { today: '2026-12-14' }));
+  assert.notEqual(depositResolved.CONTRACT_EFFECTIVE.dueDate, '2026-09-01');
 });
 

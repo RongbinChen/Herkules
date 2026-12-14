@@ -540,19 +540,70 @@ function segmentContaining(text, re) {
   return hit || text;
 }
 
+// Kept as its own pattern so a deposit mentioned in the payment terms does not
+// become the effectiveness rule when another sentence says the contract takes
+// effect on signing. "30 days after signing" does not match: the preposition
+// has to sit against the signing words.
+const EFFECTIVE_ON_PAYMENT = /effective\s+(?:upon|on|after|when)\s+(?:the\s+)?(?:receipt\s+of\s+)?(?:the\s+)?(?:down payment|advance|deposit)|预付款(?:到账|支付).{0,12}生效|自预付款.{0,16}生效|定金到账后生效|定金到账/i;
+const EFFECTIVE_ON_SIGNING = /effective\s+(?:upon|on|from|after|as of)\s+(?:being\s+)?(?:the\s+)?(?:date\s+of\s+(?:its\s+|the\s+)?)?sign(?:ing|ature|ed)?\b|come into effect(?:ive)?\s+(?:upon|on|after|from|as of)\s+(?:being\s+)?(?:the\s+)?(?:date\s+of\s+(?:its\s+|the\s+)?)?sign(?:ing|ature|ed)?\b|takes?\s+effect\s+(?:upon|on|from|after|as of)\s+(?:the\s+)?(?:date\s+of\s+(?:its\s+|the\s+)?)?sign(?:ing|ature|ed)?\b|自[^。\n]{0,40}(?:签字|签署|签订)[^。\n]{0,16}之日起(?:开始|即)?生效|(?:签字|签署|签订)(?:盖章)?后(?:立即|即|开始)?生效|(?:签字|签署|签订)之日(?:起)?(?:开始|即)?生效/i;
+
+function notContractEffectiveness(part) {
+  // Signing the acceptance certificate starts the warranty, not the contract.
+  return /warranty|质保|保修|保函|acceptance certificate|验收证书|签署验收|终验收|最终验收/i.test(part);
+}
+
 function effectiveClause(blob) {
-  // "when the down payment arrives" is how these contracts say it, not only
-  // "upon receipt of the down payment". Both mean the delivery period that is
-  // counted from effectiveness starts when the money is in.
-  if (/effective\s+(?:upon|on|after|when)\s+(?:the\s+)?(?:receipt\s+of\s+)?(?:the\s+)?(?:down payment|advance|deposit)|预付款(?:到账|支付).{0,12}生效|自预付款.{0,16}生效|定金到账后生效|定金到账/i.test(blob)) {
-    return { kind: 'CONTRACT_EFFECTIVE', anchor: 'PAYMENT_DOWN', notes: clipNote('Effective when the down payment is received') };
-  }
-  // "come into effective after being signed" is the same rule as "effective
-  // on signing". It is not the down-payment rule, which was checked above.
-  if (/effective\s+(?:upon|on|from|after)\s+(?:being\s+)?(?:the\s+)?sign|come into effect(?:ive)? after being signed|自签订之日起生效|签订后生效|签署之日生效|签字后生效|双方签字后生效/i.test(blob)) {
+  const text = String(blob || '');
+  if (!text.trim()) return null;
+  // An explicit "effective on signing" sentence wins, including when the
+  // payment terms elsewhere only mention 定金到账. A contract whose only
+  // effectiveness sentence is the down payment still uses that rule.
+  const signing = splitSentences(text).find((part) => (
+    !notContractEffectiveness(part) && EFFECTIVE_ON_SIGNING.test(part)
+  ));
+  if (signing) {
     return { kind: 'CONTRACT_EFFECTIVE', anchor: 'SIGNED', notes: clipNote('Effective on signing') };
   }
+  if (EFFECTIVE_ON_PAYMENT.test(text)) {
+    return { kind: 'CONTRACT_EFFECTIVE', anchor: 'PAYMENT_DOWN', notes: clipNote('Effective when the down payment is received') };
+  }
   return null;
+}
+
+// A labeled contract date, not a date mentioned next to "signing" in a
+// warranty or delivery sentence. The colon is required on the prose labels
+// so "date of signing the acceptance certificate, by 30 March 2027" is not
+// read as the day the contract was signed.
+const SIGNED_DATE_PATTERNS = [
+  /DATE\s*[（(]\s*日期\s*[)）]\s*[:：]\s*([^\n]{0,40})/i,
+  /(?:签订日期|签署日期|签字日期|签约日期|签字盖章日期)\s*[:：]\s*([^\n]{0,40})/,
+  /(?:date of signature|date of signing|date signed|signed on|signing date)\s*[:：]\s*([^\n]{0,40})/i,
+];
+
+function signedClauseFromText(text) {
+  if (!text) return null;
+  for (const re of SIGNED_DATE_PATTERNS) {
+    const m = re.exec(text);
+    if (!m) continue;
+    const parsed = parseDate(m[1]);
+    if (parsed?.date && !parsed.monthOnly) {
+      return { kind: 'CONTRACT_SIGNED', absolute: parsed.date, notes: clipNote(m[0]) };
+    }
+  }
+  return null;
+}
+
+// Contract signed and contract effective, read off the pages. A technical
+// agreement can supply them when the commercial contract does not; merge
+// keeps the commercial reading when both state one.
+export function signingClausesFromText(text) {
+  if (!text) return [];
+  const out = [];
+  const signed = signedClauseFromText(text);
+  if (signed) out.push({ ...signed, fromPages: true });
+  const eff = effectiveClause(text);
+  if (eff) out.push({ ...eff, fromPages: true });
+  return out;
 }
 
 const EXTRA_RULES = [
@@ -1295,8 +1346,7 @@ export function commercialClausesFromText(text) {
   }
   const presentation = presentationFromPages(text);
   if (presentation) clauses.push(presentation);
-  const eff = effectiveClause(text);
-  if (eff) clauses.push({ ...eff, fromPages: true });
+  clauses.push(...signingClausesFromText(text));
   for (const sentence of splitSentences(text)) {
     if (documentReceiptUndated(sentence) && /down payment|advance|预付款|定金/i.test(sentence)) {
       clauses.push({
@@ -1506,6 +1556,48 @@ export function planAnchorShift({ clauses, existing, movedKind, before, after })
     });
   }
   return updates;
+}
+
+// What linking a follow-up to contracts can know without calling the model:
+// the cached summary plus the pages already transcribed. Commercial text
+// outranks a technical agreement when both state a signing date.
+export function proposalsFromContractText(files, { today } = {}) {
+  const sorted = [...(files || [])].sort((a, b) => (
+    (a?.docType === 'COMMERCIAL' ? 0 : 1) - (b?.docType === 'COMMERCIAL' ? 0 : 1)
+    || (Number(a?.id) || 0) - (Number(b?.id) || 0)
+  ));
+  const groups = [];
+  for (const file of sorted) {
+    const pageText = file?.pageText || '';
+    const fromSummary = timelineFromSummary(file?.summary?.fields)
+      .map((c) => ({ ...c, docType: file.docType }));
+    const parsed = file?.docType === 'COMMERCIAL'
+      ? commercialClausesFromText(pageText)
+      : {
+        clauses: [...executionClausesFromText(pageText), ...signingClausesFromText(pageText)],
+        conditional: [],
+      };
+    const pageClauses = (parsed.clauses || []).map((c) => ({ ...c, docType: file.docType }));
+    groups.push({
+      docType: file.docType,
+      fileId: file.id ?? null,
+      filename: file.filename || null,
+      clauses: clausesForDocument([...fromSummary, ...pageClauses], file.docType),
+      conditional: file.docType === 'COMMERCIAL' ? (parsed.conditional || []) : [],
+    });
+  }
+  return assembleProposals(groups, { today });
+}
+
+// Contract signed and Contract effective only, and only when the text yielded
+// a real calendar day. A milestone that already has a date or is ticked off
+// is left alone. Other kinds are not in the plan, so linking contracts does
+// not write the rest of the timeline.
+export function planSigningDateFill(existing, proposals) {
+  const signing = (proposals || []).filter((p) => (
+    (p?.kind === 'CONTRACT_SIGNED' || p?.kind === 'CONTRACT_EFFECTIVE') && isIsoDate(p.dueDate)
+  ));
+  return planMilestoneApply(existing, signing, { replace: false });
 }
 
 // What apply should do. A milestone that already has a date or is ticked off
