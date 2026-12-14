@@ -13,6 +13,7 @@ import { fileSerialText, groupContractFiles } from '../utils/contractGroups'
 import ContractGroupList from './ContractGroupList'
 import ContractUploadModal from './ContractUploadModal'
 import ContractAsk from './ContractAsk'
+import ContractCompare from './ContractCompare'
 import TranscriptionToggle from './TranscriptionToggle'
 import AskAiBackButton from './AskAiBackButton'
 import ContractSummary from './ContractSummary'
@@ -390,6 +391,8 @@ export default function ContractsPage() {
           token={unlock.token}
           initialCustomer={customerId && customerName ? { id: Number(customerId), name: customerName } : null}
         />
+
+        <ContractCompare token={unlock.token} team={unlock.team} />
 
         {/* Category filter */}
         <div className="mb-3 flex flex-wrap items-center gap-1.5">

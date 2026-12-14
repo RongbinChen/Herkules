@@ -34,6 +34,7 @@ import { summariseContractFile } from '../services/contractSummary.js';
 import { sendMail } from '../services/mailer.js';
 import { renderEmail } from '../services/emailTemplate.js';
 import { contractFileSearchOr, normalizeMachineSerial } from '../services/machineSerial.js';
+import { mountCompareRoutes } from './contractCompare.js';
 
 const router = express.Router();
 
@@ -669,6 +670,12 @@ router.post('/ocr/control', authenticateToken, requireOcrAdmin, async (req, res)
     res.status(500).json({ error: `Failed to ${action}` });
   }
 });
+
+// Contract comparison. Registered before the :id file routes would matter,
+// and before the default export so the path is on the same router. No new
+// table: the two uploads are ephemeral and the report is gated by this
+// same unlock token, because the report contains prices.
+mountCompareRoutes(router, { authenticateToken, requireUnlock });
 
 export default router;
 
