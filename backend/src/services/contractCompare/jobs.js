@@ -1,8 +1,8 @@
 // Comparison jobs stay out of the database. The result is a file under a
-// private directory, named by a UUID, and it is served only to the same user
-// and team that uploaded it. A restart drops a running job; the directory is
-// removed after a few hours either way. Contract bytes are not written next
-// to the stored contract library.
+// private directory, named by a UUID, and it is served only to the same
+// signed-in user that uploaded it. The contract team PIN is not a gate here.
+// A restart drops a running job; the directory is removed after a few hours
+// either way. Contract bytes are not written next to the stored contract library.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, stat, writeFile, readdir } from 'node:fs/promises';
 import os from 'node:os';
@@ -117,7 +117,7 @@ export async function startCompareJob({ userId, team, fileA, fileB, env = proces
     job.error = err.offline
       ? 'The local comparison model is offline.'
       : 'The comparison failed before a report could be written.';
-    console.error(`[contracts] compare ${id} failed: ${err.message}`);
+    console.error(`[contract-compare] ${id} failed: ${err.message}`);
     await writeMeta(job, env).catch(() => {});
   });
 
@@ -140,19 +140,19 @@ async function loadJob(id, env) {
   }
 }
 
-function owns(job, userId, team) {
-  return job && job.userId === userId && job.team === team;
+function owns(job, userId) {
+  return Boolean(job) && job.userId === userId;
 }
 
-export async function getCompareJob({ id, userId, team, env = process.env }) {
+export async function getCompareJob({ id, userId, env = process.env }) {
   const job = await loadJob(id, env);
-  if (!owns(job, userId, team)) return null;
+  if (!owns(job, userId)) return null;
   return publicJob(job);
 }
 
-export async function readCompareFile({ id, userId, team, format, env = process.env }) {
+export async function readCompareFile({ id, userId, format, env = process.env }) {
   const job = await loadJob(id, env);
-  if (!owns(job, userId, team)) return null;
+  if (!owns(job, userId)) return null;
   if (job.status !== 'done') return null;
   const name = format === 'pdf' ? 'report.pdf' : 'report.docx';
   if (format === 'pdf' && !job.downloads?.pdf) return null;
