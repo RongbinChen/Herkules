@@ -179,6 +179,18 @@ AMAP_KEY=
 # GMT_API_BASE 缺省 https://gmt.herkulesgroup-china.com
 GMT_API_BASE=https://gmt.herkulesgroup-china.com
 GMT_CUSTOMER_SYNC_TOKEN=
+
+# 合同比较。Ollama 在 DGX（spark-4474）本机 127.0.0.1:11434，不在这台 Lightsail 上。
+# 不要把 11434 暴露到公网。生产要通模型，只能在 DGX 上开反向 SSH 隧道到 VPS 回环，
+# 例如 ssh -N -R 127.0.0.1:11435:127.0.0.1:11434，然后只改 VPS 的 .env：
+# CONTRACT_COMPARE_OLLAMA_URL=http://127.0.0.1:11435
+# 模型默认 qwen3.8:27b。PDF 由 LibreOffice 从 Word 导出（VPS 已有 soffice）。
+# Word 里写的是 Calibri；导出时只对这次 soffice 把 Calibri 指到随仓库带的
+# Carlito（OFL），不用在 VPS 上装字体包。中文仍用系统里的 Noto Sans CJK SC。
+# PDF 抽文字：有 pdftotext 就用它；VPS 没有 poppler-utils，这时用同一个 soffice。
+# 不改 nginx、不改部署脚本。
+# CONTRACT_COMPARE_OLLAMA_URL=http://127.0.0.1:11434
+# CONTRACT_COMPARE_MODEL=qwen3.8:27b
 ```
 
 ---

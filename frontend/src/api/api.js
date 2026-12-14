@@ -279,6 +279,19 @@ export const contractsAPI = {
   // default timeout. `history` carries prior turns for follow-up questions.
   ask: (customerId, question, token, history = []) =>
     api.post('/contracts/ask', { customerId, question, history }, withUnlock(token, { timeout: 180000 })),
+  // Two contracts in, a report out. The start call returns as soon as the job
+  // is queued; the page polls compareStatus so a long model run is not one
+  // request sitting on the proxy timeout. Amounts stay inside the downloaded
+  // file, which still requires the unlock token.
+  compareStart: (formData, token) =>
+    api.post('/contracts/compare', formData, withUnlock(token, { timeout: 120000 })),
+  compareStatus: (id, token) => api.get(`/contracts/compare/${id}`, withUnlock(token)),
+  compareDownload: (id, format, token) =>
+    api.get(`/contracts/compare/${id}/download`, withUnlock(token, {
+      params: { format },
+      responseType: 'blob',
+      timeout: 120000,
+    })),
   // Transcription pause control — owner-gated server-side, no unlock token. GET
   // reads {paused, draining, online}; POST {action:'pause'|'resume'} toggles it.
   ocrControlStatus: () => api.get('/contracts/ocr/control'),
