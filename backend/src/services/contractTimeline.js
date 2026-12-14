@@ -4,8 +4,10 @@
 // payment blurb is not that. Commercial pages are read on every pass for the
 // opening, the presentation window, and which event delivery is counted from,
 // and that reading is cached on the file. A model call happens only when the
-// pages and the summary still leave one of those clocks unread. Nothing is
-// written onto a follow-up here.
+// pages and the summary still leave one of those clocks unread.
+// suggestTimelineForFiles does not write a follow-up. fillSigningDatesFromContracts
+// does, and only for empty Contract signed and Contract effective dates, from
+// text already on the file — it does not call the model.
 import { prisma } from '../index.js';
 import { askDgx, DgxOfflineError } from './contractQa.js';
 import { summariseContractFile } from './contractSummary.js';
@@ -14,7 +16,8 @@ import {
   assembleProposals, clausesForDocument, commercialClausesFromText,
   commercialReadingIncomplete, detectDeliveryStart, executionClausesFromText,
   mergeClauses, milestoneDay, parseTimelineAnswer, pickTimelinePages,
-  planAnchorShift, summaryTimelineEnough, timelineFromSummary, timelinePrompt,
+  planAnchorShift, planSigningDateFill, proposalsFromContractText, signingClausesFromText,
+  summaryTimelineEnough, timelineFromSummary, timelinePrompt,
 } from './contractTimelineFormat.js';
 import { MILESTONE_BY_KIND } from './followUps.js';
 
@@ -168,6 +171,14 @@ async function timelineFromDgx(file, { refresh = false } = {}) {
   return { clauses, cached: false };
 }
 
+function pageClausesFor(file, pageText) {
+  if (file?.docType === 'COMMERCIAL') return commercialClausesFromText(pageText);
+  return {
+    clauses: [...executionClausesFromText(pageText), ...signingClausesFromText(pageText)],
+    conditional: [],
+  };
+}
+
 function tag(clauses, file, via) {
   return (clauses || []).map((c) => ({
     ...c,
@@ -237,9 +248,7 @@ export async function suggestTimelineForFiles({
     // Pages first. A coarse payment line is not a timeline, and it must not
     // be what decides that the commercial file has already been read.
     const pageText = await pageTextFor(file);
-    const parsed = file.docType === 'COMMERCIAL'
-      ? commercialClausesFromText(pageText)
-      : { clauses: executionClausesFromText(pageText), conditional: [] };
+    const parsed = pageClausesFor(file, pageText);
     const pageClauses = parsed.clauses || [];
     if (pageClauses.length) {
       clauses.push(...tag(pageClauses, file, 'pages'));
@@ -354,9 +363,7 @@ export async function shiftFollowUpMilestones(followUpId, change = {}) {
   const groups = [];
   for (const file of followUp.contractFiles) {
     const pageText = await pageTextFor(file);
-    const parsed = file.docType === 'COMMERCIAL'
-      ? commercialClausesFromText(pageText)
-      : { clauses: executionClausesFromText(pageText) };
+    const parsed = pageClausesFor(file, pageText);
     const cached = Array.isArray(file.timeline?.clauses) ? file.timeline.clauses : [];
     groups.push({
       docType: file.docType,
@@ -456,4 +463,76 @@ export async function shiftFollowUpMilestones(followUpId, change = {}) {
     }
   }
   return plan.map(({ kind, dueDate: day, action }) => ({ kind, dueDate: day, action }));
+}
+
+// The same writes as "Apply to empty milestones", so a past signature is
+// marked done only when that apply already would, and a date someone typed
+// is not replaced.
+export async function commitMilestoneActions(followUpId, milestones, actions) {
+  const applied = [];
+  const skipped = [];
+  for (const action of actions || []) {
+    if (action.action === 'skip') {
+      skipped.push({ kind: action.kind, reason: action.reason });
+      continue;
+    }
+    const data = {};
+    if (Object.prototype.hasOwnProperty.call(action.data, 'dueDate')) {
+      data.dueDate = action.data.dueDate ? new Date(`${action.data.dueDate}T00:00:00.000Z`) : null;
+      data.lastRemindedOn = null;
+      if (data.dueDate === null) data.doneAt = null;
+    }
+    if (action.data.label) data.label = action.data.label;
+    if (action.data.notes) data.notes = action.data.notes;
+    if (action.data.done) data.doneAt = new Date();
+    if (action.action === 'create') {
+      await prisma.followUpMilestone.create({
+        data: {
+          followUpId,
+          kind: action.kind,
+          remindDaysBefore: MILESTONE_BY_KIND.get(action.kind)?.lead ?? [14, 7, 1],
+          ...data,
+        },
+      });
+    } else {
+      const existing = (milestones || []).find((m) => m.kind === action.kind);
+      await prisma.followUpMilestone.update({ where: { id: existing.id }, data });
+    }
+    applied.push({ kind: action.kind, action: action.action });
+  }
+  return { applied, skipped };
+}
+
+/**
+ * Fill empty Contract signed and Contract effective milestones from contracts
+ * linked to this follow-up. Reads the cached summary and pages already
+ * transcribed. Does not call the model, does not invent a day the text does
+ * not state, and does not replace a date already on the record.
+ */
+export async function fillSigningDatesFromContracts(followUpId, { team, fileIds, today } = {}) {
+  const ids = [...new Set((fileIds || []).map(Number).filter(Boolean))];
+  if (!followUpId || !ids.length) return { applied: [], skipped: [] };
+
+  const files = await prisma.contractFile.findMany({
+    where: { id: { in: ids }, team },
+    select: {
+      id: true, filename: true, docType: true, ocrStatus: true, summary: true,
+    },
+  });
+  files.sort((a, b) => (a.docType === 'COMMERCIAL' ? 0 : 1) - (b.docType === 'COMMERCIAL' ? 0 : 1) || a.id - b.id);
+
+  const inputs = [];
+  for (const file of files) {
+    inputs.push({
+      id: file.id,
+      filename: file.filename,
+      docType: file.docType,
+      summary: file.summary,
+      pageText: await pageTextFor(file),
+    });
+  }
+  const assembled = proposalsFromContractText(inputs, { today });
+  const existing = await prisma.followUpMilestone.findMany({ where: { followUpId } });
+  const actions = planSigningDateFill(existing, assembled.proposals);
+  return commitMilestoneActions(followUpId, existing, actions);
 }

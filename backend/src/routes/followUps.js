@@ -17,7 +17,10 @@ import {
 } from '../services/followUps.js';
 import { milestoneReminderMail } from '../services/followUpMail.js';
 import { summariseContractFile, DgxOfflineError } from '../services/contractSummary.js';
-import { suggestTimelineForFiles, shiftFollowUpMilestones, storedDeliveryChoice } from '../services/contractTimeline.js';
+import {
+  suggestTimelineForFiles, shiftFollowUpMilestones, storedDeliveryChoice,
+  fillSigningDatesFromContracts, commitMilestoneActions,
+} from '../services/contractTimeline.js';
 import {
   annotateCorrections, isIsoDate, milestoneDay, planMilestoneApply, readEffectiveBasis, redactMoney,
 } from '../services/contractTimelineFormat.js';
@@ -504,6 +507,9 @@ router.get('/:id/contracts/available', requireUnlock, async (req, res) => {
 // Replace the set of linked files. Only files that belong to this follow-up's
 // customer AND sit in the unlocked team can be linked — a crafted id list can
 // neither reach another customer's paperwork nor another team's.
+// Empty Contract signed and Contract effective dates are filled from those
+// files when the text states them. A date already on the record is left alone.
+// The other milestones stay for "Fill timeline from contract".
 router.put('/:id/contracts', requireUnlock, async (req, res) => {
   try {
     const f = await prisma.projectFollowUp.findUnique({ where: { id: parseInt(req.params.id) } });
@@ -530,7 +536,20 @@ router.put('/:id/contracts', requireUnlock, async (req, res) => {
       where: { id: f.id },
       data: { contractFiles: { set: [...allowed, ...keepOtherTeams].map(({ id }) => ({ id })) } },
     });
-    res.json({ linked: allowed.length });
+    let signingDates = [];
+    try {
+      const filled = await fillSigningDatesFromContracts(f.id, {
+        team: req.contractTeam,
+        fileIds: allowed.map(({ id }) => id),
+        today: chinaDay(),
+      });
+      signingDates = filled.applied;
+    } catch (err) {
+      // The link itself succeeded. A date the pages do not yield, or a read
+      // that failed, leaves the milestones for someone to type.
+      console.error('[timeline] signing dates were not filled:', err.message);
+    }
+    res.json({ linked: allowed.length, signingDates });
   } catch (error) {
     console.error('Error linking contracts:', error);
     res.status(500).json({ error: 'Failed to link contracts' });
@@ -738,38 +757,7 @@ router.post('/:id/timeline/apply', async (req, res) => {
       replace: req.body?.replace === true && !corrections,
       corrections,
     });
-    const applied = [];
-    const skipped = [];
-    for (const action of actions) {
-      if (action.action === 'skip') {
-        skipped.push({ kind: action.kind, reason: action.reason });
-        continue;
-      }
-      const data = {};
-      if (Object.prototype.hasOwnProperty.call(action.data, 'dueDate')) {
-        data.dueDate = action.data.dueDate ? new Date(`${action.data.dueDate}T00:00:00.000Z`) : null;
-        data.lastRemindedOn = null;
-        // A cleared date is no longer a finished milestone.
-        if (data.dueDate === null) data.doneAt = null;
-      }
-      if (action.data.label) data.label = action.data.label;
-      if (action.data.notes) data.notes = action.data.notes;
-      if (action.data.done) data.doneAt = new Date();
-      if (action.action === 'create') {
-        await prisma.followUpMilestone.create({
-          data: {
-            followUpId,
-            kind: action.kind,
-            remindDaysBefore: MILESTONE_BY_KIND.get(action.kind)?.lead ?? [14, 7, 1],
-            ...data,
-          },
-        });
-      } else {
-        const existing = f.milestones.find((m) => m.kind === action.kind);
-        await prisma.followUpMilestone.update({ where: { id: existing.id }, data });
-      }
-      applied.push({ kind: action.kind, action: action.action });
-    }
+    const { applied, skipped } = await commitMilestoneActions(followUpId, f.milestones, actions);
     res.json({ applied, skipped });
   } catch (error) {
     console.error('Error applying timeline:', error);

@@ -565,7 +565,7 @@ function TimelineSuggest({ token, fileIds, followUpId, catalogue, existing, onPl
         <p className="text-[11px] text-slate-500">
           {busy
             ? 'A contract nobody has summarised yet takes about a minute.'
-            : 'Suggests letter-of-credit, payment and delivery dates. Nothing is written until you apply.'}
+            : 'Suggests letter-of-credit, payment and delivery dates. Nothing in this list is written until you apply. Contract signed and Contract effective are filled when the contracts are saved on the follow-up, if the text states them.'}
         </p>
       </div>
       {error && <p className="mt-2 text-[11px] text-rose-600">{error}</p>}
@@ -1330,8 +1330,9 @@ function Detail({ id, catalogue, users, onBack, backLabel = '← Back to list', 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <h3 className="text-sm font-bold text-slate-800">Milestones</h3>
         <p className="mt-0.5 text-[11px] text-slate-400">
-          A milestone only reminds once it has a date. Use “Fill timeline from contract”
-          above to suggest them, or type a date here. Mail goes out on each of its lead days,
+          A milestone only reminds once it has a date. Linking a contract fills Contract signed
+          and Contract effective when the text states them. Use “Fill timeline from contract”
+          above for the other dates, or type a date here. Mail goes out on each of its lead days,
           then every 3 days once overdue, until it is ticked off. It is addressed to that
           milestone’s owner, or to the follow-up owner when the milestone has none.
         </p>
