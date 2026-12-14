@@ -16,8 +16,10 @@
 //   3. On the VPS .env only (not in deploy scripts, nginx, or this repo):
 //        CONTRACT_COMPARE_OLLAMA_URL=http://127.0.0.1:11435
 //      CONTRACT_COMPARE_MODEL defaults to qwen3.8:27b.
-//   4. LibreOffice (`soffice`) on the VPS, so the PDF can be exported from
-//      the Word file. poppler-utils (`pdftotext`) so PDF contracts have text.
+//   4. LibreOffice (`soffice`) on the VPS. It exports the PDF and, when
+//      pdftotext is not installed, it also reads PDF contracts. Carlito is
+//      bundled with this app and aliased to Calibri for that export only.
+//      Chinese still uses the system's Noto Sans CJK SC.
 // A tunnel that is down fails the comparison. It does not fall back to a
 // cloud model, and it does not copy an unchecked draft into the report.
 

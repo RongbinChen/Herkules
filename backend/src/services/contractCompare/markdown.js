@@ -117,7 +117,7 @@ export function renderComparisonMarkdown(report) {
   push('---', '');
 
   push('## Appendix A — Method', '');
-  push('1. Extracted the full text of both files. PDF text is read with `pdftotext -layout` when that program is installed. DOCX body text is read from `word/document.xml`. Tracked deletions are skipped.');
+  push('1. Extracted the full text of both files. PDF text is read with `pdftotext -layout` when that program is installed, and otherwise with LibreOffice (`soffice`), which is what the production server has. DOCX body text is read from `word/document.xml`. Tracked deletions are skipped. Word comments are never copied into the body.');
   push(`2. Word comments (${e.commentCount + l.commentCount} across both files) were read from \`word/comments.xml\` and kept out of the body.`);
   push(`3. Built a comparison packet (${report.packetMode === 'full' ? 'full text of both files' : 'cover text plus clause windows'}) and called Ollama \`POST /api/generate\` with model \`${report.modelName}\`, \`think: false\`, and \`num_ctx=${report.numCtx}\`.`);
   push('4. If a run ended with `done_reason=length`, the same call was continued with `think: false` and the pieces were joined.');

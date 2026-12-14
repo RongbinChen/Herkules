@@ -119,6 +119,11 @@ test('PDF is exported from the Word file', { timeout: 120000 }, async () => {
     assert.match(text.stdout, /广州南沙港/);
     assert.match(text.stdout, /因卖方过错/);
     assert.match(text.stdout, /Page \d+ of \d+/);
+    const fonts = await execFileAsync('pdffonts', [pdfPath]);
+    assert.match(fonts.stdout, /Carlito-Regular/);
+    assert.match(fonts.stdout, /Carlito-Bold/);
+    assert.doesNotMatch(fonts.stdout, /NotoSans-Regular/);
+    assert.doesNotMatch(fonts.stdout, /DejaVuSans(?!Mono)/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

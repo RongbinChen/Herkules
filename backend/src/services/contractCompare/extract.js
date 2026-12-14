@@ -10,6 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { findSoffice, runSoffice } from './pdf.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -123,8 +124,10 @@ export function extractDocx(buffer) {
 }
 
 // Last-resort reader for a PDF whose text is stored as literal Tj strings.
-// Production files go through pdftotext; this covers a missing binary and the
-// unit-test fixture, which is an uncompressed single page.
+// A CID / Identity-H file (the later sample contract) does not store Chinese
+// that way. Production has LibreOffice and does not have pdftotext, so the
+// real fallback is soffice, below. This reader is only for an uncompressed
+// fixture and must not be treated as having read a CID contract.
 export function extractSimplePdfText(buffer) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const chunks = [];
@@ -168,30 +171,108 @@ function unescapePdf(s) {
     .replace(/\\\\/g, '\\');
 }
 
-export async function extractPdf(buffer, deps = {}) {
+// The page tree is `/Count N /Kids`. An outline dictionary also has `/Count`
+// but it is followed by `/First`, not `/Kids`. The largest Kids count is the
+// document page count (child nodes are smaller).
+export function pageCountFromPdf(buffer) {
+  const src = Buffer.isBuffer(buffer) ? buffer.toString('latin1') : String(buffer);
+  let best = null;
+  for (const m of src.matchAll(/\/Count\s+(\d+)\s*\/Kids\b/g)) {
+    const n = Number(m[1]);
+    if (best == null || n > best) best = n;
+  }
+  return best;
+}
+
+export function pdfUsesCid(buffer) {
+  const src = Buffer.isBuffer(buffer) ? buffer.toString('latin1') : String(buffer);
+  return src.includes('/Identity-H') || src.includes('/CIDFontType');
+}
+
+export function odtXmlToText(xml) {
+  let s = String(xml);
+  const body = s.match(/<office:body[\s\S]*<\/office:body>/);
+  s = body ? body[0] : s;
+  s = s.replace(/<text:s\b[^>]*text:c="(\d+)"[^>]*\/>/g, (_, n) => ' '.repeat(Math.min(Number(n) || 1, 40)));
+  s = s.replace(/<text:s\b[^>]*\/>/g, ' ');
+  s = s.replace(/<text:tab\b[^>]*\/>/g, '\t');
+  s = s.replace(/<text:line-break\b[^>]*\/>/g, '\n');
+  s = s.replace(/<\/text:[ph]>/g, '\n');
+  s = s.replace(/<[^>]+>/g, '');
+  return decodeXml(s).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// Writer's PDF import keeps a CID / Identity-H text layer. Converting straight
+// to txt drops it (the filter emits blank lines). ODT keeps the characters.
+export async function extractPdfViaSoffice(buffer, deps = {}) {
+  const bin = deps.soffice || findSoffice(deps.env);
+  if (!bin) {
+    const err = new Error('soffice not found');
+    err.code = 'ENOENT';
+    throw err;
+  }
   const run = deps.execFile || execFileAsync;
   const dir = await mkdtemp(path.join(os.tmpdir(), 'contract-pdf-'));
   const file = path.join(dir, 'in.pdf');
   try {
     await writeFile(file, buffer);
-    try {
-      const { stdout } = await run('pdftotext', ['-layout', '-enc', 'UTF-8', file, '-'], {
-        maxBuffer: 64 * 1024 * 1024,
-      });
-      let pageCount = null;
-      try {
-        const info = await run('pdfinfo', [file], { maxBuffer: 1024 * 1024 });
-        const n = /Pages:\s+(\d+)/.exec(info.stdout || '');
-        pageCount = n ? Number(n[1]) : null;
-      } catch { /* page count is optional */ }
-      return { text: String(stdout || '').trim(), pageCount, extractor: 'pdftotext' };
-    } catch (err) {
-      if (err.code !== 'ENOENT') throw new Error(`PDF text extraction failed: ${err.message}`);
-      return { text: extractSimplePdfText(buffer), pageCount: null, extractor: 'simple' };
-    }
+    await runSoffice(bin, [
+      '--infilter=writer_pdf_import',
+      '--convert-to', 'odt',
+      '--outdir', dir,
+      file,
+    ], { execFile: run, timeout: 180000, dir });
+    const odt = await readFile(path.join(dir, 'in.odt'));
+    const content = readZipEntries(odt).get('content.xml');
+    if (!content) throw new Error('LibreOffice did not produce ODT content');
+    return {
+      text: odtXmlToText(content.toString('utf8')),
+      pageCount: pageCountFromPdf(buffer),
+      extractor: 'soffice',
+    };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+export async function extractPdf(buffer, deps = {}) {
+  const run = deps.execFile || execFileAsync;
+  const preferSoffice = deps.prefer === 'soffice';
+  if (!preferSoffice) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'contract-pdf-'));
+    const file = path.join(dir, 'in.pdf');
+    try {
+      await writeFile(file, buffer);
+      try {
+        const { stdout } = await run('pdftotext', ['-layout', '-enc', 'UTF-8', file, '-'], {
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        let pageCount = pageCountFromPdf(buffer);
+        try {
+          const info = await run('pdfinfo', [file], { maxBuffer: 1024 * 1024 });
+          const n = /Pages:\s+(\d+)/.exec(info.stdout || '');
+          if (n) pageCount = Number(n[1]);
+        } catch (err) {
+          if (err.code !== 'ENOENT') { /* pdfinfo is optional when the page tree was readable */ }
+        }
+        return { text: String(stdout || '').trim(), pageCount, extractor: 'pdftotext' };
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw new Error(`PDF text extraction failed: ${err.message}`);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  try {
+    return await extractPdfViaSoffice(buffer, deps);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error(`PDF text extraction failed: ${err.message}`);
+  }
+  const text = extractSimplePdfText(buffer);
+  if (pdfUsesCid(buffer)) {
+    throw new Error('This PDF uses CID fonts. LibreOffice (soffice) is required to read it, and pdftotext is not installed.');
+  }
+  return { text, pageCount: pageCountFromPdf(buffer), extractor: 'simple' };
 }
 
 export async function extractContractFile({ filename, buffer }) {

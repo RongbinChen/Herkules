@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { extractContractFile, extractComments, extractDocx, xmlToText } from '../src/services/contractCompare/extract.js';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import {
+  extractContractFile, extractComments, extractDocx, extractPdf, extractSimplePdfText, pdfUsesCid, xmlToText,
+} from '../src/services/contractCompare/extract.js';
 import { analyzeContract, normalizeAmount, paymentArithmetic } from '../src/services/contractCompare/facts.js';
 
 function zip(files) {
@@ -124,6 +128,73 @@ test('xml text keeps paragraph breaks and skips deletions', () => {
 
 test('comments parser returns an empty list when the part has no notes', () => {
   assert.deepEqual(extractComments('<w:comments></w:comments>'), []);
+});
+
+// A one-page Identity-H CID font with a ToUnicode map and no literal Tj text.
+// The simple extractor cannot see the Chinese. LibreOffice can.
+function cidPdf() {
+  const content = Buffer.from('BT /F1 18 Tf 72 700 Td <000100020003> Tj ET\n', 'latin1');
+  const cmap = Buffer.from(`/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+3 beginbfchar
+<0001> <8D28>
+<0002> <4FDD>
+<0003> <671F>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+`, 'latin1');
+  const objects = [
+    '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+    '2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n',
+    '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n',
+    `4 0 obj << /Length ${content.length} >> stream\n${content.toString('latin1')}endstream\nendobj\n`,
+    '5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /SimSun /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >> endobj\n',
+    '6 0 obj << /Type /Font /Subtype /CIDFontType2 /BaseFont /SimSun /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R /DW 1000 /CIDToGIDMap /Identity >> endobj\n',
+    `7 0 obj << /Length ${cmap.length} >> stream\n${cmap.toString('latin1')}endstream\nendobj\n`,
+    '8 0 obj << /Type /FontDescriptor /FontName /SimSun /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 >> endobj\n',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(body));
+    body += obj;
+  }
+  const xrefAt = Buffer.byteLength(body);
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  body += `${xref}trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF`;
+  return Buffer.from(body, 'latin1');
+}
+
+test('a CID Identity-H PDF is read by LibreOffice, not by the literal-string fallback', async () => {
+  const buffer = cidPdf();
+  assert.equal(pdfUsesCid(buffer), true);
+  assert.equal(extractSimplePdfText(buffer).includes('质保期'), false);
+  const realExec = promisify(execFile);
+  const file = await extractPdf(buffer, {
+    prefer: 'soffice',
+    execFile: (cmd, args, opts) => {
+      if (cmd === 'pdftotext' || cmd === 'pdfinfo') {
+        const err = new Error('not found');
+        err.code = 'ENOENT';
+        throw err;
+      }
+      return realExec(cmd, args, opts);
+    },
+  });
+  assert.equal(file.extractor, 'soffice');
+  assert.match(file.text, /质保期/);
+  assert.equal(file.pageCount, 1);
 });
 
 test('PDF text extraction reads the text layer', async () => {
