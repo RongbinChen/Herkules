@@ -367,6 +367,17 @@ function mapInconsistencies(raw) {
   })).filter((s) => s.title);
 }
 
+// A list field is sometimes one paragraph. Keep a list as a list, keep a
+// paragraph as one item, and treat an empty value as no item.
+function asTextList(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    const text = value.replace(/\s+/g, ' ').trim();
+    return text ? [text] : [];
+  }
+  return [];
+}
+
 export function verifyModelReport({
   model,
   earlierText,
@@ -385,7 +396,7 @@ export function verifyModelReport({
 
   const narrative = sanitizeField(model?.summaryNarrative || '', bodyAllowed, notes, 'executive-summary');
   const unchanged = [];
-  for (const bullet of model?.unchanged || []) {
+  for (const bullet of asTextList(model?.unchanged)) {
     const kept = sanitizeField(String(bullet), bodyAllowed, notes, 'unchanged-clause');
     if (!kept) continue;
     const nums = significantNumbers(kept);
@@ -451,7 +462,7 @@ export function verifyModelReport({
 
   const commentNotes = [];
   let droppedComments = 0;
-  for (const point of model?.commentNotes || []) {
+  for (const point of asTextList(model?.commentNotes)) {
     const text = sanitizeField(String(point), commentAllowed, notes, 'comment note');
     if (!text) continue;
     if (!commentSupports(text, [...earlierComments, ...laterComments])) {
@@ -465,10 +476,10 @@ export function verifyModelReport({
   }
   const commentsUsed = commentNotes.length ? commentNotes : fallbackCommentNotes([...earlierComments, ...laterComments]);
 
-  const noise = (model?.noise || [])
+  const noise = asTextList(model?.noise)
     .map((n) => sanitizeField(String(n), bodyAllowed, notes, 'non-substantive note'))
     .filter(Boolean);
-  const openQuestions = (model?.openQuestions || [])
+  const openQuestions = asTextList(model?.openQuestions)
     .map((n) => sanitizeField(String(n), bodyAllowed, notes, 'open question'))
     .filter(Boolean);
   for (const issue of [...earlierFacts.arithmetic, ...laterFacts.arithmetic]) {
@@ -480,7 +491,7 @@ export function verifyModelReport({
   const plain = {
     parties: sanitizeField(plainIn.parties || '', bodyAllowed, notes, 'summary'),
     eachFile: sanitizeField(plainIn.eachFile || '', bodyAllowed, notes, 'summary'),
-    shifts: (plainIn.shifts || []).map((s) => sanitizeField(String(s), bodyAllowed, notes, 'summary')).filter(Boolean),
+    shifts: asTextList(plainIn.shifts).map((s) => sanitizeField(String(s), bodyAllowed, notes, 'summary')).filter(Boolean),
     unchanged: sanitizeField(plainIn.unchanged || '', bodyAllowed, notes, 'summary'),
     beforeSigning: sanitizeField(plainIn.beforeSigning || '', bodyAllowed, notes, 'summary'),
   };
