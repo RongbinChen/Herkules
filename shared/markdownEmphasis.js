@@ -214,11 +214,30 @@ export function stripEmphasis(text) {
   return parseEmphasis(text).map((segment) => segment.text).join('')
 }
 
-// Visible title on the list, detail header, and similar surfaces.
+// Unselected Word dropdown prompt. The whole line is this phrase, with
+// optional trailing punctuation. A sentence that merely contains the words
+// is not a match. "Visit Report" and other real headings are not a match.
+const REPORT_TYPE_PLACEHOLDER = /^please select type of report(?:\s*[.。:：!！?？;；…,，、'“”‘’()（）\-–—]+)?$/i
+
+export function isReportTypePlaceholderText(text) {
+  const normalized = String(text ?? '')
+    .replace(/[\u00ad\u200b\u200c\u200d\ufeff]/g, '')
+    .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim()
+  return REPORT_TYPE_PLACEHOLDER.test(normalized)
+}
+
+// Visible title on the list, detail header, public link, and Word export.
 // Stored titles are left unchanged; only the shown text is cleaned.
+// The dropdown placeholder is blank here so an already-saved title stops
+// showing it. Real titles, including "Visit Report", stay as written.
 export function displayTitle(title) {
   const raw = String(title ?? '').trim()
   if (!raw) return ''
   const cleaned = stripEmphasis(raw).replace(/\s+/g, ' ').trim()
-  return cleaned || raw
+  if (!cleaned) return raw
+  const unhashed = cleaned.replace(/^#{1,6}\s+/, '')
+  if (isReportTypePlaceholderText(unhashed)) return ''
+  return cleaned
 }

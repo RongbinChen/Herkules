@@ -87,6 +87,19 @@ test('displayTitle leaves plain titles alone and does not invent a value', () =>
   assert.equal(displayTitle(null), '')
 })
 
+test('displayTitle hides the unselected report-type placeholder and keeps real headings', () => {
+  assert.equal(displayTitle('Please select type of report'), '')
+  assert.equal(displayTitle('  PLEASE SELECT TYPE OF REPORT.  '), '')
+  assert.equal(displayTitle('**Please select type of report:**'), '')
+  assert.equal(displayTitle('# Please select type of report'), '')
+  assert.equal(displayTitle('Visit Report'), 'Visit Report')
+  assert.equal(displayTitle('**Visit Report**'), 'Visit Report')
+  assert.equal(displayTitle('Trip Report'), 'Trip Report')
+  assert.equal(displayTitle('Service Report'), 'Service Report')
+  assert.equal(displayTitle('Telephone Call Report'), 'Telephone Call Report')
+  assert.equal(displayTitle('They left Please select type of report in the sentence'), 'They left Please select type of report in the sentence')
+})
+
 test('pandoc superscript carets become raised text and unmatched carets stay literal', () => {
   const line = 'He generally handles machine-related issues by himself/3^rd^ party.'
   assert.equal(stripEmphasis(line), 'He generally handles machine-related issues by himself/3rd party.')

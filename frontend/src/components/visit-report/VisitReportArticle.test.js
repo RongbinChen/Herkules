@@ -91,6 +91,51 @@ test('the public article is the report, without edit, summarize, or the Word fil
   assert.match(pageZh, /定稿/)
 })
 
+test('the article hides the unselected report-type line above the original report', async () => {
+  const { default: VisitReportArticle } = await loadJsxModule(path.join(here, 'VisitReportArticle.jsx'))
+  const hidden = renderToStaticMarkup(createElement(VisitReportArticle, {
+    report: report({
+      title: 'Please select type of report',
+      content: {
+        bodySource: 'original',
+        originalBody: [
+          '**Please select type of report:**',
+          '',
+          'Trip Report',
+          '',
+          'The shop reported a drive problem.',
+          '',
+          'Service Report',
+        ].join('\n'),
+        targets: [],
+      },
+    }),
+    lang: 'en',
+    shareToken: 'c'.repeat(40),
+  }))
+  assert.doesNotMatch(hidden, /Please select type of report/i)
+  assert.match(hidden, /Original report/)
+  assert.match(hidden, /Trip Report/)
+  assert.match(hidden, /Service Report/)
+  assert.match(hidden, /The shop reported a drive problem/)
+
+  const kept = renderToStaticMarkup(createElement(VisitReportArticle, {
+    report: report({
+      title: 'Visit Report',
+      content: {
+        bodySource: 'original',
+        originalBody: '**Please select type of report**\n\nService Report\n\nNotes from the floor.',
+        targets: [],
+      },
+    }),
+    lang: 'en',
+  }))
+  assert.match(kept, /Visit Report/)
+  assert.match(kept, /Service Report/)
+  assert.match(kept, /Notes from the floor/)
+  assert.doesNotMatch(kept, /Please select type of report/i)
+})
+
 test('the logged-in article still offers summarize, the customer, and the original file', async () => {
   const { default: VisitReportArticle } = await loadJsxModule(path.join(here, 'VisitReportArticle.jsx'))
   const html = renderToStaticMarkup(createElement(VisitReportArticle, {

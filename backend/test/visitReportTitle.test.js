@@ -10,7 +10,11 @@ test('sanitizeGeneratedTitle keeps a descriptive title and rejects template left
   assert.equal(sanitizeGeneratedTitle('"Northline grinders reference visit"'), 'Northline grinders reference visit');
   assert.equal(sanitizeGeneratedTitle('# Plant walk-through'), 'Plant walk-through');
   assert.equal(sanitizeGeneratedTitle('Please select type of report'), null);
+  assert.equal(sanitizeGeneratedTitle('Please select type of report:'), null);
+  assert.equal(sanitizeGeneratedTitle('**Please select type of report**'), null);
   assert.equal(sanitizeGeneratedTitle('Visit Report'), null);
+  assert.equal(sanitizeGeneratedTitle('Trip Report'), 'Trip Report');
+  assert.equal(sanitizeGeneratedTitle('Service Report'), 'Service Report');
   assert.equal(sanitizeGeneratedTitle('拜访报告'), null);
   assert.equal(sanitizeGeneratedTitle(''), null);
   assert.equal(sanitizeGeneratedTitle('   '), null);
