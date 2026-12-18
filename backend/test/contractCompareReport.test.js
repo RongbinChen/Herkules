@@ -8,7 +8,8 @@ import { generateComparison, parseModelJson } from '../src/services/contractComp
 import { quoteInSource, unknownNumbers, verifyModelReport } from '../src/services/contractCompare/verify.js';
 import { REPORT_SECTION_ORDER, renderComparisonMarkdown } from '../src/services/contractCompare/markdown.js';
 import { pairFromFiles, reportMarkdown } from '../src/services/contractCompare/report.js';
-import { parseMarkdownBlocks } from '../src/services/contractCompare/docx.js';
+import { markdownToDocx, parseMarkdownBlocks } from '../src/services/contractCompare/docx.js';
+import { readZipEntries } from '../src/services/contractCompare/extract.js';
 import { getCompareJob, resetCompareJobs, startCompareJob } from '../src/services/contractCompare/jobs.js';
 
 function file(filename, kind, text, comments = []) {
@@ -285,4 +286,109 @@ test('markdown renderer keeps a Chinese quotation', () => {
   assert.match(md, /## 4\. Material Legal/);
   assert.match(md, /## Appendix A — Method/);
   assert.match(md, /## Appendix B — Short plain summary/);
+  assert.doesNotMatch(md, /Executor note/);
+});
+
+test('plain.shifts as a list, a paragraph, or empty still writes a report without the executor note', () => {
+  const ordered = pair();
+  const shiftSentence = 'Price finalized, port clarified to Nansha, liability exceptions expanded to include performance failures, and liquidated damages cap adjusted.';
+  const listShifts = ['The later price is EUR 2,020,000.', 'The port is 广州南沙港.'];
+  const run = (parsed) => reportMarkdown({
+    ...ordered,
+    modelRun: {
+      ok: true,
+      parsed,
+      runs: [{ index: 1, model: 'qwen3.8:27b', doneReason: 'stop', evalCount: 12, promptEvalCount: 40, think: false, continued: false }],
+      packetMode: 'full',
+      numCtx: 160000,
+      endpoint: 'http://127.0.0.1:11434',
+      modelName: 'qwen3.8:27b',
+      confirmedModel: 'qwen3.8:27b',
+    },
+  });
+  const parsed = (shifts, listsAsText) => ({
+    summaryNarrative: 'Both files cover the same supply. The later price is EUR 2,020,000.',
+    unchanged: listsAsText ? 'The warranty period is 18 months in both files.' : ['The warranty period is 18 months in both files.'],
+    commercial: [],
+    legal: [],
+    inconsistencies: [],
+    commentNotes: listsAsText ? 'The comment records 买方坚持违约金上限.' : ['The comment records 买方坚持违约金上限.'],
+    noise: listsAsText ? 'Only the header spacing differs.' : ['Only the header spacing differs.'],
+    openQuestions: listsAsText ? 'Confirm the destination port wording before signing.' : ['Confirm the destination port wording before signing.'],
+    plain: {
+      parties: 'The parties are the same in both files.',
+      eachFile: 'Earlier contract HT-YNZL-261012-013. Later contract HT-YNZL-261211-025.',
+      shifts,
+      unchanged: 'Warranty length is unchanged.',
+      beforeSigning: 'Check the installment arithmetic.',
+    },
+  });
+
+  const listMd = run(parsed(listShifts, false));
+  const textMd = run(parsed(shiftSentence, true));
+  const emptyMd = run(parsed('', false));
+  for (const markdown of [listMd, textMd, emptyMd, run(parsed(null, false)), run(parsed(undefined, false)), run(parsed([], false)), run(parsed('   ', false))]) {
+    assert.match(markdown, /# Contract Comparison Report/);
+    assert.match(markdown, /## 1\. Executive Summary/);
+    assert.match(markdown, /## Appendix B — Short plain summary/);
+    assert.doesNotMatch(markdown, /Executor note/);
+    assert.doesNotMatch(markdown, /verification against source text/);
+    assert.match(markdown, /Order: contract number date\.\n\n---\n\n# Contract Comparison Report: DOCX \(Draft\) vs\. PDF \(Later Version\)/);
+    const doc = readZipEntries(markdownToDocx(markdown)).get('word/document.xml').toString('utf8');
+    assert.equal(doc.includes('Executor note'), false);
+  }
+
+  assert.match(listMd, /^- The later price is EUR 2,020,000\.$/m);
+  assert.match(listMd, /^- The port is 广州南沙港\.$/m);
+  assert.match(textMd, new RegExp(`^- ${shiftSentence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.equal(textMd.split('Price finalized').length - 1, 1);
+  assert.doesNotMatch(textMd, /^- P$/m);
+  assert.match(textMd, /The warranty period is 18 months in both files\./);
+  assert.match(textMd, /Only the header spacing differs\./);
+  assert.match(textMd, /Confirm the destination port wording before signing\./);
+  assert.match(textMd, /买方坚持违约金上限/);
+  assert.doesNotMatch(emptyMd, /Price finalized/);
+  assert.match(emptyMd, /\*\*Main substantive shifts\*\*\n- /);
+
+  const verified = verifyModelReport({
+    model: parsed(shiftSentence, true),
+    earlierText,
+    laterText,
+    earlierFacts: ordered.earlier.facts,
+    laterFacts: ordered.later.facts,
+    earlierComments: ordered.earlier.file.comments,
+    laterComments: [],
+    earlierRole: 'DOCX (Draft)',
+    laterRole: 'PDF (Later Version)',
+  });
+  assert.deepEqual(verified.plain.shifts, [shiftSentence]);
+  assert.deepEqual(verified.unchanged, ['The warranty period is 18 months in both files.']);
+  assert.deepEqual(verified.noise, ['Only the header spacing differs.']);
+  assert.ok(verified.openQuestions.some((q) => q.includes('destination port')));
+  assert.deepEqual(verified.commentNotes, ['The comment records 买方坚持违约金上限.']);
+
+  const emptyVerified = verifyModelReport({
+    model: parsed(null, false),
+    earlierText,
+    laterText,
+    earlierFacts: ordered.earlier.facts,
+    laterFacts: ordered.later.facts,
+    earlierComments: ordered.earlier.file.comments,
+    laterComments: [],
+    earlierRole: 'DOCX (Draft)',
+    laterRole: 'PDF (Later Version)',
+  });
+  assert.deepEqual(emptyVerified.plain.shifts, []);
+  const listed = verifyModelReport({
+    model: parsed(listShifts, false),
+    earlierText,
+    laterText,
+    earlierFacts: ordered.earlier.facts,
+    laterFacts: ordered.later.facts,
+    earlierComments: ordered.earlier.file.comments,
+    laterComments: [],
+    earlierRole: 'DOCX (Draft)',
+    laterRole: 'PDF (Later Version)',
+  });
+  assert.deepEqual(listed.plain.shifts, listShifts);
 });

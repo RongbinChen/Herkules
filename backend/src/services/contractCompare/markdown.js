@@ -27,9 +27,6 @@ export function renderComparisonMarkdown(report) {
   push(`- Earlier (${e.role}): \`${e.filename}\`${e.contractNo ? ` (Contract No. **${e.contractNo}**)` : ''}${e.pageCount ? `, ${e.pageCount} pages` : ''}. Extracted ${e.charCount.toLocaleString('en-US')} characters. Word comments: ${e.commentCount}.`);
   push(`- Later (${l.role}): \`${l.filename}\`${l.contractNo ? ` (Contract No. **${l.contractNo}**)` : ''}${l.pageCount ? `, ${l.pageCount} pages` : ''}. Extracted ${l.charCount.toLocaleString('en-US')} characters. Word comments: ${l.commentCount}.`);
   push(`- Order: ${report.orderReason}.`);
-  push('');
-  push('**Executor note (verification against source text):**');
-  for (const note of report.executorNotes) push(`- ${note}`);
   push('', '---', '');
 
   push(`# Contract Comparison Report: ${e.role} vs. ${l.role}`, '');
