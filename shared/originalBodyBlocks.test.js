@@ -8,6 +8,8 @@ import {
   collapseProseSpaces,
   hasPreservedLetterhead,
   isChromeParagraph,
+  isReportTypePlaceholder,
+  stripReportTypePlaceholder,
   HEADER_META_KEYS,
   letterheadAuthorName,
   letterheadHeaderMeta,
@@ -160,6 +162,70 @@ test('leftover Word chrome is dropped on parse and export', () => {
   const bare = parseOriginalBody('Visit Report\n\nThe shop reported a drive problem.')
   assert.equal(bare[0].text, 'The shop reported a drive problem.')
   assert.doesNotMatch(blocksToMarkdown(bare), /^Visit Report$/m)
+})
+
+test('the unselected report-type line is dropped, and real headings stay', () => {
+  const lines = [
+    'Please select type of report',
+    '  please select type of report  ',
+    'PLEASE SELECT TYPE OF REPORT',
+    'Please select type of report:',
+    'Please select type of report.',
+    'Please select type of report：',
+    'Please\u00a0select type of report',
+    '**Please select type of report**',
+    '# Please select type of report',
+    '# **Please select type of report:**',
+    '**[Please select type of report]{.underline}**',
+    '- Please select type of report',
+  ]
+  for (const line of lines) {
+    assert.equal(isReportTypePlaceholder(line), true, line)
+    assert.equal(isChromeParagraph(line), true, line)
+    const blocks = parseOriginalBody([
+      line,
+      'Trip Report',
+      '',
+      'The shop reported a drive problem.',
+      '',
+      'Service Report',
+      '',
+      'They left the dropdown on Please select type of report.',
+      '',
+      '**Visit Report**',
+    ].join('\n'))
+    const md = blocksToMarkdown(blocks)
+    assert.equal((md.match(/Please select type of report/gi) || []).length, 1, line)
+    assert.match(md, /They left the dropdown on Please select type of report\./)
+    assert.match(md, /Trip Report/)
+    assert.match(md, /Service Report/)
+    assert.match(md, /Visit Report/)
+    assert.match(md, /The shop reported a drive problem/)
+    assert.ok(md.indexOf('Trip Report') < md.indexOf('Please select type of report'), line)
+  }
+
+  const glued = parseOriginalBody('**Please select type of report**\nThe shop reported a drive problem.')
+  assert.equal(glued.length, 1)
+  assert.equal(glued[0].text, 'The shop reported a drive problem.')
+
+  const listed = parseOriginalBody([
+    '- Trip notes',
+    '- Please select type of report',
+    '- Service notes',
+  ].join('\n'))
+  assert.equal(listed.length, 1)
+  assert.deepEqual(listed[0].items, ['Trip notes', 'Service notes'])
+
+  const sentence = 'They left the dropdown on Please select type of report.\n'
+  assert.equal(stripReportTypePlaceholder(sentence), sentence)
+  const kept = 'Trip Report\n\nService Report\n\n**Visit Report**\n'
+  assert.equal(stripReportTypePlaceholder(kept), kept)
+  assert.equal(isReportTypePlaceholder('Trip Report'), false)
+  assert.equal(isReportTypePlaceholder('Service Report'), false)
+  assert.equal(isReportTypePlaceholder('Visit Report'), false)
+  assert.equal(isReportTypePlaceholder('Telephone Call Report'), false)
+  assert.equal(isChromeParagraph('Trip Report'), false)
+  assert.equal(isChromeParagraph('Service Report'), false)
 })
 
 test('bold underlined labels stay section titles and export keeps the source markers', () => {
@@ -619,6 +685,8 @@ const boldooBodyPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '
 test('the imported APP Jingui body keeps Boldoo on WaldrichSiegen and the customers on their side', () => {
   const source = readFileSync(boldooBodyPath, 'utf8')
   const blocks = parseOriginalBody(source)
+  assert.equal(blocks[0].type, 'meta')
+  assert.doesNotMatch(JSON.stringify(blocks), /Please select type of report/i)
   const meta = blocks.find((block) => block.type === 'meta')
   const attendees = blocks.find((block) => block.type === 'attendees')
   assert.ok(meta)

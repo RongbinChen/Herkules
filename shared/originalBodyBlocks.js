@@ -17,7 +17,7 @@
 // is read from the union of those border marks, so a participants header and
 // the names under it stay in one table.
 
-import { stripEmphasis } from './markdownEmphasis.js'
+import { isReportTypePlaceholderText, stripEmphasis } from './markdownEmphasis.js'
 
 const blank = (line) => !String(line ?? '').trim()
 
@@ -384,13 +384,59 @@ export function collapseProseSpaces(text) {
   return String(text ?? '').replace(/[ \t]+/g, ' ').trim()
 }
 
+function unwrapPlaceholderLine(text) {
+  return String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/^\s*#{1,6}\s+/, '')
+    .replace(/^\s*(?:[-*]|\d+[.)])\s+/, '')
+    .trim()
+}
+
+// Standalone unselected Word dropdown line, including pandoc emphasis,
+// a heading or list marker, and a trailing colon or other punctuation.
+// "Visit Report", "Trip Report", and "Service Report" do not match.
+// A sentence that only contains the phrase does not match.
+export function isReportTypePlaceholder(text) {
+  const raw = String(text ?? '')
+  if (!/report/i.test(raw)) return false
+  if (raw.includes('|')) return false
+  const line = unwrapPlaceholderLine(raw)
+  if (isReportTypePlaceholderText(stripEmphasis(line))) return true
+  const rough = line.replace(/[*_]+/g, '').replace(/\{\.[a-z0-9-]+\}/gi, '').replace(/[\[\]]/g, '')
+  return isReportTypePlaceholderText(rough)
+}
+
+// Drop those standalone lines from imported Markdown. Display also drops
+// them while parsing, so reports already stored without a re-import hide
+// the line. Other lines, including real report-type headings, stay.
+export function stripReportTypePlaceholder(markdown) {
+  const text = String(markdown ?? '')
+  if (!/please select type of report/i.test(text)) return text
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.split(/\r\n?|\n/)
+  let removed = false
+  const kept = []
+  for (const line of lines) {
+    if (isReportTypePlaceholder(line)) {
+      removed = true
+      continue
+    }
+    kept.push(line)
+  }
+  if (!removed) return text
+  return kept.join(newline)
+    .replace(/^(?:\r?\n)+/, '')
+    .replace(/(?:\r?\n){3,}/g, `${newline}${newline}`)
+}
+
 // Leftover Word-template prompt or bare cover title. Hidden on display/export
 // and treated as "no title" so Generate can fill a real one. Do not match
-// genuine headings such as "Telephone Call Report".
+// genuine headings such as "Telephone Call Report", "Trip Report", or
+// "Service Report". A bare "Visit Report" stays chrome, as before.
 export function isChromeParagraph(text) {
+  if (isReportTypePlaceholder(text)) return true
   const t = collapseProseSpaces(text)
   if (!t) return false
-  if (/^please select type of report\.?$/i.test(t)) return true
   if (/^(new\s+)?visit report\.?$/i.test(t)) return true
   if (/^(新)?拜访报告。?$/.test(t)) return true
   return false
@@ -923,10 +969,12 @@ function decorateBlock(block) {
     return { ...block, text }
   }
   if (block.type === 'list') {
-    return {
-      ...block,
-      items: (block.items || []).map((item) => (typeof item === 'string' ? collapseProseSpaces(item) : item)),
-    }
+    const items = (block.items || []).filter((item) => {
+      const text = typeof item === 'string' ? item : item?.text
+      return !isReportTypePlaceholder(text)
+    }).map((item) => (typeof item === 'string' ? collapseProseSpaces(item) : item))
+    if (!items.length) return null
+    return { ...block, items }
   }
   return block
 }
@@ -1122,7 +1170,7 @@ export function parseOriginalBody(markdown) {
 
   while (i < lines.length) {
     const line = lines[i]
-    if (blank(line)) {
+    if (blank(line) || isReportTypePlaceholder(line)) {
       i += 1
       continue
     }
@@ -1214,6 +1262,7 @@ export function parseOriginalBody(markdown) {
     while (
       i < lines.length
       && lines[i].trim()
+      && !isReportTypePlaceholder(lines[i])
       && !pipeTableStart(lines, i)
       && !gridBorderWidths(lines[i])
       && !simpleDashColumns(lines[i])

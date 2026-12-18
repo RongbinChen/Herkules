@@ -4,7 +4,7 @@ import { originalCaptionsFromMarkdown } from '../../../shared/inlineBodyPhotos.j
 import { cleanCaption, unzipSync } from './visitReportPhotos.js';
 import { SUMMARY_MODEL } from './visitReport.js';
 import { stripEmphasis } from '../../../shared/markdownEmphasis.js';
-import { isChromeParagraph, isUsableSourceTitle, letterheadMetaFields, mergeLetterheadHeaderMeta, parseOriginalBody } from '../../../shared/originalBodyBlocks.js';
+import { isChromeParagraph, isReportTypePlaceholder, isUsableSourceTitle, letterheadMetaFields, mergeLetterheadHeaderMeta, parseOriginalBody, stripReportTypePlaceholder } from '../../../shared/originalBodyBlocks.js';
 
 export const BODY_SOURCE = 'original';
 export const MAX_ORIGINAL_CHARS = 1_500_000;
@@ -100,31 +100,38 @@ function appendRecovered(body, pieces, code) {
 // markdown is pandoc's reading of the file. Pieces the XML still has, and
 // pandoc did not keep, are appended and named in warnings. This is not a
 // byte-for-byte copy of the Word file: drawings without text are not transcribed.
+function dropPlaceholderPieces(pieces) {
+  return (pieces || []).filter((piece) => !isReportTypePlaceholder(piece));
+}
+
 export function assembleOriginalBody({ markdown = '', documentXml = '', headerXmls = [], footerXmls = [] } = {}) {
   const warnings = [];
-  let body = sanitizeOriginalBody(markdown);
-  const missingParas = coverMissingPieces(body, piecesFromWordXml(documentXml));
+  // The dropdown prompt is not report text. Strip it before the gap check so
+  // the same paragraph in document XML is not appended back as recovered text.
+  let body = stripReportTypePlaceholder(sanitizeOriginalBody(markdown));
+  const missingParas = coverMissingPieces(body, dropPlaceholderPieces(piecesFromWordXml(documentXml)));
   if (missingParas.length) {
     warnings.push({ code: 'body-gap', count: missingParas.length });
     body = appendRecovered(body, missingParas, 'body-gap');
   }
-  const missingBoxes = coverMissingPieces(body, textBoxPieces(documentXml));
+  const missingBoxes = coverMissingPieces(body, dropPlaceholderPieces(textBoxPieces(documentXml)));
   if (missingBoxes.length) {
     warnings.push({ code: 'text-box', count: missingBoxes.length });
     body = appendRecovered(body, missingBoxes, 'text-box');
   }
-  const headerPieces = headerXmls.flatMap((xml) => piecesFromWordXml(xml));
+  const headerPieces = dropPlaceholderPieces(headerXmls.flatMap((xml) => piecesFromWordXml(xml)));
   const missingHeaders = coverMissingPieces(body, headerPieces, { minLength: 80 });
   if (missingHeaders.length) {
     warnings.push({ code: 'header', count: missingHeaders.length });
     body = appendRecovered(body, missingHeaders, 'header');
   }
-  const footerPieces = footerXmls.flatMap((xml) => piecesFromWordXml(xml));
+  const footerPieces = dropPlaceholderPieces(footerXmls.flatMap((xml) => piecesFromWordXml(xml)));
   const missingFooters = coverMissingPieces(body, footerPieces, { minLength: 80 });
   if (missingFooters.length) {
     warnings.push({ code: 'footer', count: missingFooters.length });
     body = appendRecovered(body, missingFooters, 'footer');
   }
+  body = stripReportTypePlaceholder(body);
   if (body.length > MAX_ORIGINAL_CHARS) {
     const err = new Error('The report text is too large to store.');
     err.code = 'BODY_TOO_LARGE';

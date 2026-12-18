@@ -873,12 +873,91 @@ test('titleFromSource strips pandoc emphasis from the first substantial line', (
 test('titleFromSource skips Word-template leftovers and does not use a body paragraph as the title', () => {
   assert.equal(titleFromSource('Please select type of report\n\nThe plant is adding two grinders and wants a single supplier.'), null);
   assert.equal(titleFromSource('# Please select type of report\n\nThe plant is adding two grinders.'), null);
+  assert.equal(titleFromSource('# Please select type of report.\n\nThe plant is adding two grinders.'), null);
+  assert.equal(titleFromSource('**Please select type of report:**\n\nThe plant is adding two grinders.'), null);
   assert.equal(titleFromSource('Visit Report\n\nShop floor notes from the walk-through.'), null);
   assert.equal(titleFromSource('拜访报告\n\n客户计划增加两台磨床。'), null);
   assert.equal(
     titleFromSource('Please select type of report\n\n# Northline grinders reference visit\n\nThe plant is adding two grinders.'),
     'Northline grinders reference visit',
   );
+  assert.equal(
+    titleFromSource('**Please select type of report**\n\n# Trip Report\n\nThe shop reported a drive problem.'),
+    'Trip Report',
+  );
+  assert.equal(
+    titleFromSource('Please select type of report:\n\nService Report\n\nNotes from the call.'),
+    'Service Report',
+  );
+});
+
+test('assembleOriginalBody drops the unselected report-type line and does not recover it', () => {
+  const markdown = [
+    '**Please select type of report**',
+    '',
+    'PLEASE SELECT TYPE OF REPORT:',
+    '',
+    'Trip Report',
+    '',
+    'The shop reported a drive problem.',
+    '',
+    'Service Report',
+    '',
+    'They left the dropdown on Please select type of report.',
+    '',
+    '**Visit Report**',
+  ].join('\n');
+  const documentXml = [
+    '<w:document><w:body>',
+    '<w:p><w:r><w:t>Please select type of report</w:t></w:r></w:p>',
+    '<w:p><w:r><w:t>The shop reported a drive problem.</w:t></w:r></w:p>',
+    '<w:p><w:r><w:t>A text box note that pandoc missed entirely.</w:t></w:r></w:p>',
+    '</w:body></w:document>',
+  ].join('');
+  const packed = assembleOriginalBody({ markdown, documentXml });
+  assert.equal((packed.originalBody.match(/Please select type of report/gi) || []).length, 1);
+  assert.match(packed.originalBody, /They left the dropdown on Please select type of report\./);
+  assert.ok(packed.originalBody.indexOf('Trip Report') < packed.originalBody.indexOf('Please select type of report'));
+  assert.match(packed.originalBody, /^Trip Report$/m);
+  assert.match(packed.originalBody, /^Service Report$/m);
+  assert.match(packed.originalBody, /^\*\*Visit Report\*\*$/m);
+  assert.match(packed.originalBody, /The shop reported a drive problem/);
+  assert.match(packed.originalBody, /A text box note that pandoc missed entirely/);
+  assert.equal(packed.warnings.filter((warning) => warning.code === 'body-gap').length, 1);
+
+  const fromXmlOnly = assembleOriginalBody({
+    markdown: 'The shop reported a drive problem.',
+    documentXml: '<w:document><w:body><w:p><w:r><w:t>Please select type of report:</w:t></w:r></w:p></w:body></w:document>',
+  });
+  assert.equal(fromXmlOnly.originalBody, 'The shop reported a drive problem.');
+  assert.equal(fromXmlOnly.warnings.length, 0);
+
+  const visit = assembleOriginalBody({ markdown: '**Visit Report**\n\nThe shop reported a drive problem.' });
+  assert.match(visit.originalBody, /\*\*Visit Report\*\*/);
+  assert.doesNotMatch(visit.originalBody, /Please select type of report/i);
+});
+
+test('Word export omits the unselected report-type line and keeps real headings', () => {
+  const md = reportToMarkdown({
+    title: 'Please select type of report',
+    content: {
+      bodySource: 'original',
+      originalBody: [
+        '**Please select type of report**',
+        '',
+        'Trip Report',
+        '',
+        'The shop reported a drive problem.',
+        '',
+        'Service Report',
+      ].join('\n'),
+    },
+  });
+  assert.doesNotMatch(md, /Please select type of report/i);
+  assert.match(md, /^# Visit Report$/m);
+  assert.match(md, /Trip Report/);
+  assert.match(md, /Service Report/);
+  assert.match(md, /The shop reported a drive problem/);
 });
 
 test('export keeps body emphasis marks and writes a clean title heading', () => {

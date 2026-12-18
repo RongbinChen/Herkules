@@ -329,6 +329,40 @@ test('loose lists render as 1, 2, 3 and keep a muted aside before item 5', async
   assert.ok(html.indexOf('Maybe it is still a chance') < html.indexOf('start="5"'))
 })
 
+test('the unselected report-type line is hidden and real headings stay', async () => {
+  const { default: OriginalBody } = await loadJsxModule(path.join(here, 'OriginalBody.jsx'))
+  const html = renderToStaticMarkup(createElement(OriginalBody, {
+    markdown: [
+      '**Please select type of report:**',
+      '',
+      'Trip Report',
+      '',
+      'The shop reported a drive problem.',
+      '',
+      'Service Report',
+      '',
+      'They left the dropdown on Please select type of report.',
+      '',
+      '**Visit Report**',
+    ].join('\n'),
+  }))
+  assert.equal((html.match(/Please select type of report/gi) || []).length, 1)
+  assert.ok(html.indexOf('Trip Report') < html.indexOf('Please select type of report'))
+  assert.match(html, /Trip Report/)
+  assert.match(html, /Service Report/)
+  assert.match(html, /Visit Report/)
+  assert.match(html, /The shop reported a drive problem/)
+  assert.match(html, /They left the dropdown on Please select type of report/)
+
+  const boldoo = renderToStaticMarkup(createElement(OriginalBody, {
+    markdown: readFileSync(path.join(here, '../../../../shared/fixtures/app-jingui-boldoo-original.md'), 'utf8'),
+  }))
+  assert.doesNotMatch(boldoo, /Please select type of report/i)
+  assert.match(boldoo, /data-report-meta/)
+  assert.match(boldoo, /Project general information/)
+  assert.match(boldoo, /APP Guangxi Jingui/)
+})
+
 test('letterhead chrome is hidden and participants become aligned attendee chips', async () => {
   const { default: OriginalBody } = await loadJsxModule(path.join(here, 'OriginalBody.jsx'))
   const html = renderToStaticMarkup(createElement(OriginalBody, {
