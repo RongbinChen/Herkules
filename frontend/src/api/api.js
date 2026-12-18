@@ -294,6 +294,40 @@ export const contractsAPI = {
   ocrControl: (action) => api.post('/contracts/ocr/control', { action }),
 }
 
+// Contract comparison. Its own API, not the contract library. The axios
+// instance already sends the login token. There is no team PIN header.
+export const contractCompareAPI = {
+  start: (formData) => api.post('/contract-compare', formData, { timeout: 120000 }),
+  status: (id) => api.get(`/contract-compare/${id}`),
+  download: (id, format) => api.get(`/contract-compare/${id}/download`, {
+    params: { format },
+    responseType: 'blob',
+    timeout: 120000,
+  }),
+}
+
+export const libraryAPI = {
+  status: () => api.get('/library/status'),
+  list: (parentId) => api.get('/library/nodes', { params: parentId ? { parentId } : {} }),
+  createFolder: (data) => api.post('/library/folders', data),
+  upload: (file, parentId, onUploadProgress) => {
+    const body = new FormData();
+    body.append('file', file);
+    if (parentId) body.append('parentId', String(parentId));
+    return api.post('/library/files', body, { timeout: 120000, onUploadProgress });
+  },
+  download: (id) => api.get(`/library/nodes/${id}/download`, { responseType: 'blob', timeout: 120000 }),
+  rename: (id, name) => api.patch(`/library/nodes/${id}`, { name }),
+  move: (id, parentId) => api.post(`/library/nodes/${id}/move`, { parentId }),
+  copy: (id, parentId) => api.post(`/library/nodes/${id}/copy`, { parentId }, { timeout: 120000 }),
+  star: (id) => api.post(`/library/nodes/${id}/star`),
+  remove: (id) => api.delete(`/library/nodes/${id}`),
+  info: (id) => api.get(`/library/nodes/${id}`),
+  shares: (id) => api.get(`/library/nodes/${id}/shares`),
+  createShare: (id, days) => api.post(`/library/nodes/${id}/shares`, { days }),
+  revokeShare: (id) => api.post(`/library/shares/${id}/revoke`),
+}
+
 export const usersAPI = {
   getAll: () => api.get('/users'),
   getVisible: () => api.get('/users/visible'),

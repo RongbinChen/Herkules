@@ -117,6 +117,20 @@ const MODULES = [
     badge: 'bg-slate-100 text-slate-600 ring-slate-200',
   },
   {
+    path: '/contract-compare',
+    icon: '📑',
+    title: 'Compare contracts',
+    desc: 'Compare two Word or PDF contracts and download an English report. No team PIN.',
+    badge: 'bg-teal-50 text-teal-700 ring-teal-100',
+  },
+  {
+    path: '/files',
+    icon: '🗂️',
+    title: 'Files',
+    desc: 'Shared drawings and documents. The files stay on the DGX; a link shares one file.',
+    badge: 'bg-cyan-50 text-cyan-700 ring-cyan-100',
+  },
+  {
     path: '/trips',
     icon: '🗺️',
     title: 'Trips',

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseInput, projectTrackingHref, resultHref, examplesForLang, COMMANDS } from './commandSearch.js'
+import { parseInput, projectTrackingHref, resultHref, examplesForLang, conversationClearCopy, COMMANDS } from './commandSearch.js'
 
 test('slash /project results deep-link to the tracking board with q=threadKey', () => {
   assert.equal(
@@ -33,6 +33,12 @@ test('welcome examples follow Auto / 中文 / EN', () => {
   const auto = examplesForLang('auto')
   assert.ok(auto.some((s) => /[\u4e00-\u9fff]/.test(s)))
   assert.ok(auto.some((s) => !/[\u4e00-\u9fff]/.test(s)))
+})
+
+test('conversation clear copy follows the Ask AI language toggle', () => {
+  assert.deepEqual(conversationClearCopy('zh'), { label: '清空', ariaLabel: '清空对话' })
+  assert.deepEqual(conversationClearCopy('en'), { label: 'Clear', ariaLabel: 'Clear conversation' })
+  assert.deepEqual(conversationClearCopy('auto'), conversationClearCopy('en'))
 })
 
 test('slash-command result hrefs carry from=search so Back can return to Ask AI', () => {

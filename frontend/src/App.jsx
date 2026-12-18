@@ -14,6 +14,7 @@ import BidOpeningShare from './components/BidOpeningShare'
 import LampLoginPreview from './components/LampLoginPreview'
 import CustomerList from './components/CustomerList'
 import ContractsPage from './components/ContractsPage'
+import ContractComparePage from './components/ContractCompare'
 import CustomerDetail from './components/CustomerDetail'
 import TripList from './components/TripList'
 import VisitReportList from './components/VisitReportList'
@@ -26,6 +27,7 @@ import CustomerShare from './components/CustomerShare'
 import CommandSearch from './components/CommandSearch'
 import HotProjects from './components/HotProjects'
 import ProjectFollowUps from './components/ProjectFollowUps'
+import FilesPage from './components/FilesPage'
 
 function NavigationTracker() {
   const location = useLocation()
@@ -57,6 +59,8 @@ function App() {
       <Route path="/customers" element={token ? <CustomerList /> : <Navigate to="/login" />} />
       <Route path="/customers/:id" element={token ? <CustomerDetail /> : <Navigate to="/login" />} />
       <Route path="/contracts" element={token ? <ContractsPage /> : <Navigate to="/login" />} />
+      <Route path="/contract-compare" element={token ? <ContractComparePage /> : <Navigate to="/login" />} />
+      <Route path="/files" element={token ? <FilesPage /> : <Navigate to="/login" />} />
       <Route path="/trips" element={token ? <TripList /> : <Navigate to="/login" />} />
       {/* Literal segments before /trips/:id so "new" is never parsed as an id */}
       <Route path="/trips/new" element={token ? <TripWizard mode="create" /> : <Navigate to="/login" />} />
