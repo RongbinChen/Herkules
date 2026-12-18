@@ -94,7 +94,9 @@ export default function VisitReportList() {
   // Company tab from the letterhead or our-side participants. authorId.team
   // is only the fallback, so a report saved by the other company does not
   // stay on that company's tab. The person chip is the written From when
-  // that person is a user of this team.
+  // that person is a user of this team. The keyword then matches only the
+  // linked customer name (the company shown on the row and as the group
+  // heading). Cards, the table, and the report count all read this list.
   const visibleReports = useMemo(() => {
     const byTeam = filterVisitReportsForTab(reports, { team, personId, users })
     return filterVisitReportsByKeyword(byTeam, debouncedQuery)
