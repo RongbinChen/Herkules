@@ -15,13 +15,14 @@ export default function ReportPhotos({
   photos,
   reportId = null,
   draft = false,
+  shareToken = null,
   editable = false,
   compact = false,
   onCaptionChange,
   onRegenerate,
 }) {
   const t = STRINGS[lang] || STRINGS.en
-  const { items, srcs } = useReportPhotoSrcs(photos, { reportId, draft })
+  const { items, srcs } = useReportPhotoSrcs(photos, { reportId, draft, shareToken })
   const [active, setActive] = useState(null)
   const [busy, setBusy] = useState('')
 

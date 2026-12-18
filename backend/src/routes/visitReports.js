@@ -59,9 +59,31 @@ import {
 import { planReportCredit, resolveAuthorIdFromUsers, withWrittenAuthor } from '../services/visitReportAuthor.js';
 import { withLetterheadHeaderMeta } from '../../../shared/originalBodyBlocks.js';
 import { withCompanyTeam } from '../../../shared/visitReportTeam.js';
+import {
+  handleDisableShare,
+  handleEnableShare,
+  handlePublicVisitReport,
+  handlePublicVisitReportPhoto,
+} from '../services/visitReportShare.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+
+// Public share. Registered BEFORE authenticateToken so a missing or rejected
+// login never gates these two routes. Clearing shareToken makes both 404.
+const shareLookup = {
+  findByToken: (token) => prisma.visitReport.findUnique({
+    where: { shareToken: token },
+    include: {
+      customer: { select: { name: true } },
+      author: { select: { name: true } },
+    },
+  }),
+  readImage: (storedName) => readStoredImage(storedName),
+};
+
+router.get('/share/:token/photos/:storedName', (req, res) => handlePublicVisitReportPhoto(req, res, shareLookup));
+router.get('/share/:token', (req, res) => handlePublicVisitReport(req, res, shareLookup));
 
 router.use(authenticateToken);
 
@@ -287,6 +309,19 @@ router.get('/:id', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch visit report' });
   }
 });
+
+// Any logged-in reader may publish or withdraw the public link. The numeric
+// report route above stays behind auth either way.
+const shareManage = {
+  findById: (id) => prisma.visitReport.findUnique({ where: { id } }),
+  setShareToken: (id, shareToken) => prisma.visitReport.update({
+    where: { id },
+    data: { shareToken },
+  }),
+};
+
+router.post('/:id/share', (req, res) => handleEnableShare(req, res, shareManage));
+router.delete('/:id/share', (req, res) => handleDisableShare(req, res, shareManage));
 
 // Conservative customer matching for AI-extracted company names: normalize
 // via shared companyName helper and require a UNIQUE contains-match either

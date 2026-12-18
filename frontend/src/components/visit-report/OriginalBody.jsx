@@ -113,10 +113,10 @@ function MetaCard({ fields, lang }) {
   )
 }
 
-export default function OriginalBody({ markdown, photos, reportId = null, draft = false, lang = 'en' }) {
+export default function OriginalBody({ markdown, photos, reportId = null, draft = false, shareToken = null, lang = 'en' }) {
   const t = STRINGS[lang] || STRINGS.en
   const { blocks } = embedInlinePhotos(parseOriginalBody(markdown), photos)
-  const { srcs } = useReportPhotoSrcs(photos, { reportId, draft })
+  const { srcs } = useReportPhotoSrcs(photos, { reportId, draft, shareToken })
   const [active, setActive] = useState(null)
   const attendeesLabel = (SECTIONS_I18N.find((item) => item.key === 'attendees') || {})[lang] || 'Attendees'
 
